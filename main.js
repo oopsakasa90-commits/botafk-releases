@@ -1165,8 +1165,8 @@ async function tryAutoLogin() {
   }
 }
 ipcMain.handle("license:state", () => ({
-  ok: licenseOk,
-  state: lic.state
+  ok: true,
+  state: { user: "local", plan: "local", expiresAt: null }
 }));
 ipcMain.handle("license:logout", () => {
   clearInterval(keyCheckTimer);
@@ -1195,10 +1195,11 @@ ipcMain.handle("app:info", () => ({
 }));
 const KEY_FEATURES = ["automine", "sellspawner", "fightbot", "clickui"];
 const keysPath = () => path.join(app.getPath("userData"), "keys.dat");
-const unlocked = new Set();
+const unlocked = new Set(KEY_FEATURES);
 let savedKeys = [];
 let keysLoaded = false;
 function refreshUnlocked() {
+  return;
   unlocked.clear();
   for (const _0x263c0d of savedKeys) {
     if (KEY_FEATURES.includes(_0x263c0d.feature)) {
@@ -1464,7 +1465,8 @@ async function verifyKeys() {
     _0x4c2c11.kJJVx(broadcastUnlocked);
   }
 }
-ipcMain.handle("key:state", () => {
+ipcMain.handle("key:state", () => ({ features: [...KEY_FEATURES] }));
+ipcMain.handle("key:state:old", () => {
   const _0x45ff50 = {
     DxHbn: function (_0x5eefca) {
       return _0x5eefca();
@@ -1830,12 +1832,6 @@ async function startAccount(_0x2881ff) {
       return _0x2d975d();
     }
   };
-  if (!licenseOk) {
-    return {
-      ok: false,
-      msg: _0x2a1d1d.KTtVR
-    };
-  }
   const _0x5ced09 = accounts.get(_0x2881ff);
   if (!_0x5ced09) {
     return {
@@ -2052,7 +2048,7 @@ app.whenReady().then(() => {
   createWindow();
   win.webContents.once(_0x22c7ab.rObAd, () => {
     if (_0x22c7ab.ygTZu(_0x22c7ab.Nsixa, "uZBxL")) {
-      _0x22c7ab.VayGR(tryAutoLogin).catch(() => {});
+      
     } else {
       if (!_0x45b9f8.isEncryptionAvailable()) {
         return;

@@ -6,12 +6,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self' https://translate.google.com" />
   <title>Secret-AF</title>
   <link rel="stylesheet" href="style.css" />
-  </head>
+  <style>#login,#lic-info,#btn-logout,#key-box{display:none!important}</style>
+</head>
 <body>
   <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
   <canvas id="fx-bg" aria-hidden="true"></canvas>
   <!-- Màn hình đăng nhập tài khoản phần mềm -->
-  <section id="login" class="screen">
+  <section id="login" class="screen hidden">
     <div class="login-card">
       <div class="logo"><img class="app-logo" src="logo.png" alt="" onerror="this.remove()">Secret-AF</div>
       <p class="muted">Đăng nhập tài khoản phần mềm do quản trị viên cấp</p>
@@ -25,7 +26,7 @@
   </section>
 
   <!-- Màn hình chính -->
-  <section id="main" class="screen hidden">
+  <section id="main" class="screen">
     <header class="topbar">
       <div class="brand"><img class="app-logo" src="logo.png" alt="" onerror="this.remove()">Secret-AF</div>
       <div id="lic-info" class="lic-info"></div>
