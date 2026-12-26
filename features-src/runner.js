@@ -1,22 +1,54 @@
-// Bot process forked by main.js. IPC in: start, stop, unlock, cmd. IPC out: log, status.
 'use strict';
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { parseProxy, openTunnel } = require('./proxy');
 
-const send = (m) => { if (process.connected) process.send(m); };
-const log = (text) => send({ type: 'log', text: String(text) });
+const port = process.parentPort;
+const send = (m) => port.postMessage(m);
+const log = (text) => send({ type: 'log', text: `[${new Date().toLocaleTimeString('vi-VN')}] ${text}` });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SELL_EVERY_MS = 10 * 60000;
 
-let bot = null, cfg = null, unlocked = new Set();
-let selling = false, wantSell = false, sellRun = 0, sellTimer = null;
-let online = false, stopping = false, wrongPass = false, retryTimer = null;
+let bot = null, account = null;
+let selling = false, sellRun = 0, sellTimer = null, countUntil = 0, earnRegex = null;
+let viewTimer = null;
+const stats = { earned: 0, sold: 0, failed: 0, cycles: 0, since: 0 };
 
-function status(value) {
-  send({ type: 'status', value: value || (selling ? 'sellspawner' : online ? 'online' : 'connecting'),
-    seller: selling, farmer: false, automine: false, autoeat: false, autofarm: false, autoquest: false });
+function parseAmount(match) {
+  let n = match[1];
+  if ((n.match(/\./g) || []).length > 1) n = n.replace(/\./g, '');
+  n = parseFloat(n.replace(/,/g, ''));
+  const unit = { k: 1e3, m: 1e6, b: 1e9 }[(match[2] || '').toLowerCase()] || 1;
+  return Number.isFinite(n) ? n * unit : 0;
+}
+
+function start(a) {
+  account = a;
+  const host = a.host.trim(), mcPort = Number(a.port) || 25565;
+  const options = { host, port: mcPort, username: a.username, version: a.version, auth: 'offline', viewDistance: 'tiny' };
+  const proxy = parseProxy(a.proxy);
+  if (proxy) {
+    options.connect = (client) => openTunnel(proxy, host, mcPort).then(
+      (socket) => { client.setSocket(socket); client.emit('connect'); },
+      (e) => { client.emit('error', e); client.emit('end', 'proxy'); });
+  }
+  log(`Đang kết nối ${host}:${mcPort} (${a.version})`);
+  bot = mineflayer.createBot(options);
+  bot.loadPlugin(pathfinder);
+  bot.once('spawn', async () => {
+    send({ type: 'status', status: 'online' });
+    log('Đã vào server');
+    if (a.password) { await sleep(2000); bot.chat(`/login ${a.password}`); log('Đã gửi /login'); }
+  });
+  bot.on('messagestr', (text) => {
+    log(text);
+    if (!earnRegex || Date.now() > countUntil) return;
+    const m = text.match(earnRegex);
+    if (m && m[1]) { stats.earned += parseAmount(m); send({ type: 'stats', stats }); }
+  });
+  bot.on('kicked', (reason) => log('Bị kick: ' + (typeof reason === 'string' ? reason : JSON.stringify(reason))));
+  bot.on('error', (e) => log('Lỗi: ' + e.message));
+  bot.on('end', (reason) => { log('Ngắt kết nối: ' + reason); setTimeout(() => process.exit(0), 200); });
 }
 
 // 2x2 chunks: the bot's chunk plus the neighbours on the side it stands closest to.
@@ -101,6 +133,7 @@ const findPane = (w) => w.slots.slice(0, w.inventoryStart).findIndex((i) => i &&
 async function sellOne(pos) {
   const block = bot.blockAt(pos);
   if (!block || block.name !== 'spawner') throw new Error('spawner không còn');
+  await bot.lookAt(pos.offset(0.5, 0.5, 0.5), true);
   await walkTo(pos);
   const first = await openSpawner(pos);
   try {
@@ -129,29 +162,39 @@ async function sellCycle(run) {
   const alive = () => selling && run === sellRun;
   const list = route(findSpawners());
   log(`Tìm thấy ${list.length} spawner trong 4 chunk`);
-  let sold = 0;
+  if (!list.length) { sellTimer = setTimeout(() => sellCycle(run), 15000); return; }
   for (const pos of list) {
     if (!alive()) return;
-    try { await sellOne(pos); sold++; }
-    catch (e) { log(`Bỏ qua spawner ${pos.x},${pos.y},${pos.z}: ${e.message}`); }
+    countUntil = Date.now() + 60000;
+    try {
+      await sellOne(pos);
+      stats.sold++;
+    } catch (e) {
+      stats.failed++;
+      log(`Bỏ qua spawner ${pos.x},${pos.y},${pos.z}: ${e.message}`);
+    }
+    countUntil = Date.now() + 5000;
+    send({ type: 'stats', stats });
     await sleep(300);
   }
   if (!alive()) return;
-  const wait = list.length ? SELL_EVERY_MS : 15000;
-  if (list.length) log(`Xong lượt (${sold}/${list.length}), chạy lại sau 10 phút`);
-  sellTimer = setTimeout(() => sellCycle(run), wait);
+  stats.cycles++;
+  send({ type: 'stats', stats });
+  const minutes = Math.max(1, Number(account.minutes) || 10);
+  log(`Xong lượt, chạy lại sau ${minutes} phút`);
+  sellTimer = setTimeout(() => sellCycle(run), minutes * 60000);
 }
 
 function setSell(on) {
-  if (on && !unlocked.has('sellspawner')) return log('AutoSellSpawner chưa được mở khóa bằng key.');
-  wantSell = on;
-  if (on && !online) return log('Sẽ bật AutoSellSpawner khi vào server.');
-  if (on === selling) return status();
+  if (on && !bot?.entity) return log('Chưa vào server');
+  if (on === selling) return;
   selling = on;
   sellRun++;
   clearTimeout(sellTimer);
-  status();
-  if (!on) { bot?.pathfinder.setGoal(null); return log('Đã tắt AutoSellSpawner'); }
+  send({ type: 'selling', on });
+  if (!on) { bot.pathfinder.setGoal(null); return log('Đã tắt AutoSellSpawner'); }
+  try { earnRegex = new RegExp(account.regex, 'i'); } catch { earnRegex = null; log('Regex tiền bị sai, không đếm tiền'); }
+  Object.assign(stats, { earned: 0, sold: 0, failed: 0, cycles: 0, since: Date.now() });
   const moves = new Movements(bot);
   moves.canDig = false;
   moves.allow1by1towers = false;
@@ -161,81 +204,55 @@ function setSell(on) {
   sellCycle(sellRun).catch((e) => { log('Lỗi sell: ' + e.message); setSell(false); });
 }
 
-function connect() {
-  const host = String(cfg.host).trim(), port = Number(cfg.port) || 25565;
-  const options = { host, port, username: cfg.username, auth: 'offline', viewDistance: 'tiny' };
-  if (cfg.version && cfg.version !== 'auto') options.version = cfg.version;
-  const proxy = parseProxy(cfg.proxy);
-  if (proxy) {
-    options.connect = (client) => openTunnel(proxy, host, port).then(
-      (socket) => { client.setSocket(socket); client.emit('connect'); },
-      (e) => { client.emit('error', e); client.emit('end', 'proxy'); });
-  }
-  status('connecting');
-  log(`Đang kết nối ${host}:${port}`);
-  let loggedIn = false;
-  bot = mineflayer.createBot(options);
-  bot.loadPlugin(pathfinder);
-  bot.on('spawn', async () => {
-    if (online) return;
-    online = true;
-    log('Đã vào server');
-    status();
-    if (cfg.password && !loggedIn) { loggedIn = true; await sleep(2000); bot.chat(`/login ${cfg.password}`); await sleep(3000); }
-    if (wantSell && !stopping) setSell(true);
-  });
-  bot.on('messagestr', (text) => {
-    log(text);
-    if (/sai mật khẩu|wrong password|incorrect password/i.test(text) && !/^<|:/.test(text)) wrongPass = true;
-  });
-  bot.on('kicked', (reason) => log('Bị kick: ' + (typeof reason === 'string' ? reason : JSON.stringify(reason))));
-  bot.on('error', (e) => log('Lỗi: ' + e.message));
-  bot.on('end', (reason) => {
-    online = false;
-    selling = false;
-    sellRun++;
-    clearTimeout(sellTimer);
-    log('Ngắt kết nối: ' + reason);
-    if (stopping) return;
-    if (wrongPass) { status('wrongpass'); return; }
-    status('reconnecting');
-    retryTimer = setTimeout(connect, 15000);
-  });
-}
+// Lightweight first-person view: voxel raycast with face shading and block edges.
+const VIEW_W = 128, VIEW_H = 72;
+const PALETTE = [[/water/, 0x3f76e4], [/lava/, 0xe8690b], [/spawner/, 0xc23bd6], [/grass_block|leaves|moss/, 0x5a9e3c], [/dirt|mud|farmland/, 0x86603f],
+  [/log|wood|plank|chest|fence|door/, 0xa5793f], [/sand/, 0xdbcf8e], [/glass|ice|snow/, 0xcfe8f0], [/deepslate|obsidian|bedrock/, 0x55555e],
+  [/stone|cobble|andesite|ore|brick/, 0x8a8a8a]];
+const colorOf = (name) => (PALETTE.find(([re]) => re.test(name)) || [0, 0xb0a090])[1];
+const FACE_SHADE = [0.55, 1, 0.8, 0.8, 0.68, 0.68]; // down, up, north, south, west, east
 
-function command(line) {
-  const text = line.trim();
-  if (!text) return;
-  if (text.startsWith('!')) {
-    const [name, arg] = text.toLowerCase().split(/\s+/);
-    if (name === '!sellspawner') return setSell(arg ? arg === 'on' : !wantSell);
-    return log(`Lệnh ${name} chưa được hỗ trợ trong bản này.`);
-  }
-  if (online) bot.chat(text); else log('Chưa vào server.');
-}
-
-function shutdown() {
-  stopping = true;
-  selling = false;
-  clearTimeout(retryTimer);
-  clearTimeout(sellTimer);
-  bot?.quit();
-  setTimeout(() => process.exit(0), 500);
-}
-
-process.on('message', (m) => {
-  try {
-    if (m.type === 'start') { cfg = m.cfg; unlocked = new Set(m.unlocked); return connect(); }
-    if (m.type === 'stop') return shutdown();
-    if (m.type === 'unlock') {
-      unlocked = new Set(m.features);
-      if (!unlocked.has('sellspawner') && wantSell) setSell(false);
-      return;
+function frame() {
+  if (!bot?.entity) return;
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const { yaw, pitch } = bot.entity;
+  const forward = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  const right = new Vec3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = new Vec3(Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch));
+  const pixels = new Uint8Array(VIEW_W * VIEW_H * 3);
+  for (let y = 0; y < VIEW_H; y++) {
+    const v = (0.5 - (y + 0.5) / VIEW_H) * 1.12;
+    for (let x = 0; x < VIEW_W; x++) {
+      const h = ((x + 0.5) / VIEW_W - 0.5) * 2;
+      const dir = forward.plus(right.scaled(h)).plus(up.scaled(v)).normalize();
+      const hit = bot.world.raycast(eye, dir, 32);
+      let rgb = [135, 181, 232];
+      if (hit) {
+        const i = hit.intersect;
+        const edges = [i.x, i.y, i.z].filter((n) => Math.abs(n - Math.round(n)) < 0.04).length;
+        const shade = (FACE_SHADE[hit.face] ?? 0.8) * Math.max(0.45, 1 - i.distanceTo(eye) / 45) * (edges > 1 ? 0.6 : 1);
+        const c = colorOf(hit.name);
+        rgb = [(c >> 16) & 255, (c >> 8) & 255, c & 255].map((n) => n * shade);
+      }
+      pixels.set(rgb, (y * VIEW_W + x) * 3);
     }
-    if (m.type === 'cmd') return command(String(m.line));
-  } catch (e) {
-    log('Lỗi: ' + e.message);
+  }
+  send({ type: 'frame', w: VIEW_W, h: VIEW_H, pixels });
+}
+
+port.on('message', ({ data }) => {
+  if (data.type === 'start') return start(data.account);
+  if (data.type === 'quit') { selling = false; return bot?.quit(); }
+  if (data.type === 'chat') return bot?.entity && bot.chat(data.text);
+  if (data.type === 'sell') return setSell(data.on);
+  if (data.type === 'view') {
+    clearInterval(viewTimer);
+    if (data.on) {
+      const draw = () => { try { frame(); } catch (e) { clearInterval(viewTimer); log('Lỗi góc nhìn: ' + e.message); } };
+      draw();
+      viewTimer = setInterval(draw, 800);
+    }
   }
 });
-process.on('disconnect', shutdown);
+
 process.on('uncaughtException', (e) => { log('Lỗi nghiêm trọng: ' + e.message); setTimeout(() => process.exit(1), 200); });
