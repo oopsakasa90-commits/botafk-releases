@@ -1,6 +1,31 @@
+// Cầu nối contextBridge giữa main process và UI
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-contextBridge.exposeInMainWorld('api', {
-  call: (name, arg) => ipcRenderer.invoke('call', name, arg),
-  on: (fn) => ipcRenderer.on('event', (_e, m) => fn(m)),
+
+const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
+const on = (channel) => (cb) => {
+  const listener = (_evt, data) => cb(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+contextBridge.exposeInMainWorld('botafk', {
+  appInfo: invoke('app:info'),
+
+  // accounts
+  listAccounts: invoke('acc:list'),
+  saveAccount: invoke('acc:save'),
+  deleteAccount: invoke('acc:delete'),
+  startAccount: invoke('acc:start'),
+  stopAccount: invoke('acc:stop'),
+  checkProxy: invoke('acc:checkProxy'),
+  sendCommand: invoke('acc:cmd'),
+
+  // journal
+  listJournal: invoke('journal:list'),
+  clearJournal: invoke('journal:clear'),
+
+  // events
+  onAccounts: on('accounts'),
+  onEvent: on('event')
 });

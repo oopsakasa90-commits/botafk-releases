@@ -3,36 +3,39 @@
   "version": "1.0.0",
   "main": "main.js",
   "dependencies": {
-    "mineflayer": "^4.39.0",
+    "mineflayer": "^4.39.1",
     "mineflayer-pathfinder": "^2.4.5",
     "vec3": "^0.1.8",
-    "socks": "^2.8.0"
+    "ws": "^8.18.0"
   },
-  "description": "BotAFK",
-  "author": "oopsakasa90",
+  "description": "Secret-AF",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win portable --x64 --publish never"
-  },
-  "devDependencies": {
-    "electron": "^38.0.0",
-    "electron-builder": "^26.0.0"
+    "dist": "electron-builder --win nsis --publish never"
   },
   "build": {
-    "appId": "local.botafk",
-    "productName": "BotAFK",
+    "appId": "com.secretaf.app",
+    "productName": "Secret-AF",
     "asar": false,
     "npmRebuild": false,
     "files": [
       "main.js",
       "preload.js",
-      "package.json",
       "features-src/**",
-      "ui/**"
+      "ui/**",
+      "package.json"
     ],
     "win": {
-      "target": "portable",
-      "icon": "build/icon.png"
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Secret-AF-Setup.exe"
     }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   }
 }

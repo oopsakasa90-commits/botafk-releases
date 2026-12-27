@@ -1,139 +1,267 @@
 'use strict';
-const electron = require('electron');
 
-runMain();
+const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { fork } = require('child_process');
+const { parseProxy, checkProxy } = require('./features-src/proxy');
 
-function runMain() {
-  const { app, BrowserWindow, Tray, Menu, ipcMain, safeStorage, utilityProcess, nativeImage } = electron;
-  const fs = require('fs');
-  const path = require('path');
-  const { checkProxy } = require('./features-src/proxy');
-  const LOG_LIMIT = 300;
-  let win = null, tray = null, file = '';
-  let accounts = [];
-  const sessions = new Map(); // id -> { proc, log, status, stats, selling, view }
+const { createJournal } = require('./ui/addons/console-journal');
+const { versionOk, VERSION_ERROR } = require('./ui/addons/account-batch-controls');
 
-  const session = (id) => {
-    if (!sessions.has(id)) sessions.set(id, { proc: null, log: [], status: 'offline', stats: null, selling: false, view: false });
-    return sessions.get(id);
-  };
-  const emit = (m) => { if (win) win.webContents.send('event', m); };
-  const seal = (s) => !s ? '' : safeStorage.isEncryptionAvailable()
-    ? 'enc:' + safeStorage.encryptString(s).toString('base64') : 'raw:' + Buffer.from(s).toString('base64');
-  const open = (s) => {
-    if (!s) return '';
-    const body = Buffer.from(s.slice(4), 'base64');
-    try { return s.startsWith('enc:') ? safeStorage.decryptString(body) : body.toString(); } catch { return ''; }
-  };
-  const save = () => fs.writeFileSync(file, JSON.stringify(accounts, null, 2));
-  const publicAccount = (a) => ({ ...a, password: open(a.password), proxy: open(a.proxy) });
+let win = null;
+const accounts = new Map();
+const runners = new Map();
 
-  function pushLog(id, text) {
-    const s = session(id);
-    s.log.push(text);
-    if (s.log.length > LOG_LIMIT) s.log.shift();
-    emit({ type: 'log', id, text });
-  }
+const storePath = () => path.join(app.getPath('userData'), 'accounts.dat');
 
-  function start(id) {
-    const a = accounts.find((x) => x.id === id);
-    const s = session(id);
-    if (!a || s.proc) return;
-    const proc = utilityProcess.fork(path.join(__dirname, 'features-src', 'runner.js'), [], { serviceName: 'mc-bot' });
-    s.proc = proc;
-    s.status = 'connecting';
-    s.stats = null;
-    proc.on('message', (m) => {
-      if (s.proc !== proc) return;
-      if (m.type === 'log') return pushLog(id, m.text);
-      if (m.type === 'status') {
-        s.status = m.status;
-        if (m.status === 'online' && s.wantSell) proc.postMessage({ type: 'sell', on: true });
-      }
-      if (m.type === 'stats') s.stats = m.stats;
-      if (m.type === 'selling') s.selling = m.on;
-      emit({ ...m, id });
-    });
-    proc.on('exit', () => {
-      if (s.proc !== proc) return;
-      Object.assign(s, { proc: null, status: 'offline', selling: false });
-      emit({ type: 'status', id, status: 'offline' });
-      emit({ type: 'selling', id, on: false });
-      if (s.wanted) {
-        pushLog(id, 'Kết nối lại sau 15 giây (bấm Ngắt để dừng)');
-        s.status = 'connecting';
-        emit({ type: 'status', id, status: 'connecting' });
-        s.retry = setTimeout(() => { if (s.wanted) start(id); }, 15000);
-      }
-    });
-    proc.postMessage({ type: 'start', account: publicAccount(a) });
-    emit({ type: 'status', id, status: s.status });
-  }
-
-  function stop(id) {
-    const s = session(id);
-    if (!s.proc) return;
-    const proc = s.proc;
-    proc.postMessage({ type: 'quit' });
-    setTimeout(() => proc.kill(), 1500);
-  }
-
-  const handlers = {
-    list: () => accounts.map((a) => {
-      const s = session(a.id);
-      return { ...publicAccount(a), state: { log: s.log, status: s.status, stats: s.stats, selling: s.selling, view: s.view } };
-    }),
-    save: (a) => {
-      const item = { ...a, id: a.id || Date.now().toString(36), password: seal(a.password), proxy: seal(a.proxy) };
-      const i = accounts.findIndex((x) => x.id === item.id);
-      if (i < 0) accounts.push(item); else accounts[i] = item;
-      save();
-      return item.id;
-    },
-    remove: (id) => { const s = session(id); s.wanted = false; clearTimeout(s.retry); stop(id); accounts = accounts.filter((x) => x.id !== id); sessions.delete(id); save(); },
-    start: (id) => { session(id).wanted = true; start(id); },
-    stop: (id) => { const s = session(id); s.wanted = false; s.wantSell = false; clearTimeout(s.retry); stop(id); if (!s.proc) { s.status = 'offline'; emit({ type: 'status', id, status: 'offline' }); } },
-    checkProxy: (a) => checkProxy(a),
-    send: ({ id, text }) => session(id).proc?.postMessage({ type: 'chat', text }),
-    sell: ({ id, on }) => { const s = session(id); s.wantSell = on; s.proc?.postMessage({ type: 'sell', on }); },
-    view: ({ id, on }) => { const s = session(id); s.view = on; s.proc?.postMessage({ type: 'view', on }); },
-  };
-
-  function createWindow() {
-    if (win) { win.show(); win.focus(); return; }
-    win = new BrowserWindow({
-      width: 1100, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#0f1117', autoHideMenuBar: true,
-      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, spellcheck: false },
-    });
-    win.loadFile(path.join(__dirname, 'ui', 'index.html'));
-    // Destroy the window on close to free renderer RAM; bots keep running.
-    win.on('closed', () => {
-      win = null;
-      for (const s of sessions.values()) if (s.view) { s.view = false; s.proc?.postMessage({ type: 'view', on: false }); }
-    });
-  }
-
-  function createTray() {
-    const size = 16, px = Buffer.alloc(size * size * 4);
-    for (let i = 0; i < size * size; i++) px.set([90, 200, 80, 255], i * 4); // BGRA
-    tray = new Tray(nativeImage.createFromBitmap(px, { width: size, height: size }));
-    tray.setToolTip('BotAFK');
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Mở', click: createWindow },
-      { label: 'Thoát', click: () => { for (const id of sessions.keys()) stop(id); setTimeout(() => app.quit(), 500); } },
-    ]));
-    tray.on('click', createWindow);
-  }
-
-  app.disableHardwareAcceleration();
-  if (!app.requestSingleInstanceLock()) return app.quit();
-  app.on('second-instance', createWindow);
-  app.on('window-all-closed', () => {}); // stay in tray
-  app.whenReady().then(() => {
-    file = path.join(app.getPath('userData'), 'accounts.json');
-    try { accounts = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { accounts = []; }
-    ipcMain.handle('call', (_e, name, arg) => handlers[name]?.(arg));
-    createTray();
-    createWindow();
-  });
+function loadAccounts() {
+  accounts.clear();
+  try {
+    const raw = fs.readFileSync(storePath());
+    const text = safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(raw)
+      : raw.toString('utf8');
+    for (const acc of JSON.parse(text)) {
+      if (acc && acc.id) accounts.set(acc.id, acc);
+    }
+  } catch (_) {}
 }
+
+function saveAccounts() {
+  const text = JSON.stringify([...accounts.values()]);
+  const data = safeStorage.isEncryptionAvailable()
+    ? safeStorage.encryptString(text)
+    : Buffer.from(text, 'utf8');
+  fs.mkdirSync(path.dirname(storePath()), { recursive: true });
+  fs.writeFileSync(storePath(), data);
+}
+
+const sendUi = (channel, payload) => {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+};
+
+function publicAccount(acc) {
+  const r = runners.get(acc.id);
+  return {
+    id: acc.id,
+    label: acc.label,
+    host: acc.host,
+    port: acc.port,
+    username: acc.username,
+    version: acc.version || '',
+    loginType: acc.loginType || 'default',
+    proxy: acc.proxy || '',
+    running: !!r,
+    status: r ? r.status : 'stopped',
+    features: r ? r.features : {}
+  };
+}
+
+function pushAccounts() {
+  sendUi('accounts', [...accounts.values()].map(publicAccount));
+}
+
+const journal = createJournal({
+  file: () => path.join(app.getPath('userData'), 'journal.json'),
+  sendUi,
+  ipcMain
+});
+
+ipcMain.handle('app:info', () => ({ version: app.getVersion() }));
+ipcMain.handle('acc:list', () => [...accounts.values()].map(publicAccount));
+
+ipcMain.handle('acc:save', (_evt, input) => {
+  const data = input || {};
+  const id = data.id || `acc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const prev = accounts.get(id) || {};
+  const acc = {
+    id,
+    label: String(data.label || data.username || 'Acc').slice(0, 40),
+    host: String(data.host || '').trim(),
+    port: Number(data.port) || 25565,
+    username: String(data.username || '').trim(),
+    password: data.password ? String(data.password) : (prev.password || ''),
+    version: String(data.version || '').trim(),
+    loginType: data.loginType === 'zow' ? 'zow' : 'default',
+    proxy: String(data.proxy || '').trim()
+  };
+
+  if (!acc.host || !acc.username || !acc.password) {
+    return { ok: false, msg: 'Thiếu IP, tên bot hoặc mật khẩu.' };
+  }
+
+  if (!versionOk(acc.version)) return { ok: false, msg: VERSION_ERROR };
+
+  try {
+    parseProxy(acc.proxy);
+  } catch (err) {
+    return { ok: false, msg: err.message };
+  }
+
+  accounts.set(id, acc);
+  saveAccounts();
+  pushAccounts();
+  return { ok: true, id };
+});
+
+ipcMain.handle('acc:delete', (_evt, id) => {
+  stopAccount(id);
+  accounts.delete(id);
+  saveAccounts();
+  pushAccounts();
+  return { ok: true };
+});
+
+ipcMain.handle('acc:start', (_evt, id) => startAccount(id));
+
+ipcMain.handle('acc:checkProxy', (_evt, data) => checkProxy({
+  proxy: String((data && data.proxy) || ''),
+  host: String((data && data.host) || '').trim(),
+  port: Number(data && data.port) || 25565
+}));
+
+ipcMain.handle('acc:stop', (_evt, id) => {
+  stopAccount(id);
+  return { ok: true };
+});
+
+ipcMain.handle('acc:cmd', (_evt, id, line) => {
+  const r = runners.get(id);
+  if (!r) return { ok: false, msg: 'Acc này chưa chạy.' };
+  r.child.send({ type: 'cmd', line: String(line || '') });
+  return { ok: true };
+});
+
+async function startAccount(id) {
+  const acc = accounts.get(id);
+  if (!acc) return { ok: false, msg: 'Không tìm thấy acc.' };
+  if (runners.has(id)) return { ok: false, msg: 'Acc này đang chạy.' };
+
+  if (acc.proxy) {
+    const res = await checkProxy({
+      proxy: acc.proxy,
+      host: acc.host,
+      port: acc.port
+    });
+    if (!res.ok) {
+      return { ok: false, msg: 'Proxy không vào được server: ' + res.msg };
+    }
+    if (runners.has(id)) return { ok: false, msg: 'Acc này đang chạy.' };
+  }
+
+  const child = fork(path.join(__dirname, 'features-src', 'runner.js'), [], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    execPath: process.execPath,
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+  });
+
+  const runner = { child, status: 'connecting', features: {} };
+  runners.set(id, runner);
+
+  child.on('message', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'log') {
+      sendUi('event', { type: 'log', id, text: msg.text });
+    }
+    if (msg.type === 'journal' && runners.get(id) === runner) journal.add(acc, msg);
+    if (msg.type === 'fx') {
+      sendUi('event', Object.assign({}, msg, { id }));
+    }
+    if (msg.type === 'status') {
+      runner.status = msg.value === 'stopped' ? 'stopped' : msg.value;
+      if (msg.seller !== undefined || msg.autoeat !== undefined) {
+        runner.features = {
+          autoeat: !!msg.autoeat
+        };
+      }
+      sendUi('event', {
+        type: 'status',
+        id,
+        status: runner.status,
+        features: runner.features
+      });
+      pushAccounts();
+    }
+  });
+
+  child.on('exit', () => {
+    if (runners.get(id) === runner) runners.delete(id);
+    sendUi('event', {
+      type: 'status',
+      id,
+      status: 'stopped',
+      features: {}
+    });
+    pushAccounts();
+  });
+
+  child.send({
+    type: 'start',
+    cfg: {
+      host: acc.host,
+      port: acc.port,
+      username: acc.username,
+      password: acc.password,
+      version: acc.version || null,
+      loginType: acc.loginType || 'default',
+      proxy: acc.proxy || null
+    },
+    unlocked: []
+  });
+
+  pushAccounts();
+  return { ok: true };
+}
+
+function stopAccount(id) {
+  const runner = runners.get(id);
+  if (!runner) return;
+  try {
+    runner.child.send({ type: 'stop' });
+  } catch (_) {}
+  setTimeout(() => {
+    try { runner.child.kill(); } catch (_) {}
+  }, 1500);
+  runners.delete(id);
+  pushAccounts();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 780,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: '#0f1420',
+    title: 'Secret-AF',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  win.on('closed', () => { win = null; });
+}
+
+app.whenReady().then(() => {
+  loadAccounts();
+  createWindow();
+});
+
+app.on('window-all-closed', () => {
+  for (const id of [...runners.keys()]) stopAccount(id);
+  setTimeout(() => app.quit(), 800);
+});
+
+app.on('before-quit', () => {
+  for (const id of [...runners.keys()]) {
+    try { runners.get(id).child.kill(); } catch (_) {}
+  }
+});
+
+module.exports = { dialog };
