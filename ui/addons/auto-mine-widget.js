@@ -50,7 +50,14 @@
       const held = bot.heldItem;
       const helmet = bot.inventory.slots[bot.getEquipmentDestSlot('head')];
       const eye = bot.blockAt(bot.entity.position.offset(0, bot.entity.eyeHeight, 0));
-      return block.digTime(held ? held.type : null, bot.game.gameMode === 'creative',
+      // minecraft-data 1.21.x files tier-locked blocks (lapis/iron/diamond blocks, ores, obsidian...) under
+      // "incorrect_for_*_tool", which lists no tool speeds: a pickaxe would be timed like a bare hand.
+      let target = block;
+      if (held && /_pickaxe$/.test(held.name) && /^incorrect_for_/.test(block.material || '')) {
+        target = Object.create(block);
+        target.material = 'mineable/pickaxe';
+      }
+      return target.digTime(held ? held.type : null, bot.game.gameMode === 'creative',
         !!eye && /water/.test(eye.name), !bot.entity.onGround,
         enchantsOf(bot, held).concat(enchantsOf(bot, helmet)), bot.entity.effects);
     }
@@ -99,19 +106,6 @@
       }
       let lastNote = '';
       const note = (m) => { if (m !== lastNote) { lastNote = m; log('Auto Mine: ' + m); } };
-      // TEMPORARY diagnostic: once per pickaxe + block type, what the dig time is computed from.
-      const dumped = new Set();
-      function diag(block, raw) {
-        try {
-          const h = bot.heldItem, k = (h && h.name) + '|' + block.name + '|' + raw;
-          if (dumped.has(k) || dumped.size >= 12) return;
-          dumped.add(k);
-          const json = (v) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? String(x) : x));
-          log('[chẩn đoán] ' + block.name + ' | ' + (h && h.name) + ' | dig ' + raw / 50 + ' tick | ench ' + json(h ? enchantsOf(bot, h) : []));
-          log('[chẩn đoán] components ' + String(json(h && h.components)).slice(0, 900));
-          log('[chẩn đoán] attributes ' + json(Object.entries(bot.entity.attributes || {}).filter(([n]) => /break|mining|efficiency/.test(n))).slice(0, 600) + ' | effects ' + json(bot.entity.effects));
-        } catch (e) { log('[chẩn đoán] lỗi: ' + e.message); }
-      }
       const isAir = (b) => !b || /(^|_)air$/.test(b.name);
       // Cell straight ahead of the crosshair, used when the client world shows nothing there (stale world,
       // block not synced yet...): dig it anyway, the server decides what is really there.
@@ -184,7 +178,7 @@
                   const t = target || blindTarget(), blind = !target;
                   if (blind && gone.has(key(t.position))) { if (T - lastSwing >= 10) swing(); return; } // just broke it: wait for the echo
                   let raw = 0;
-                  if (!blind) { try { raw = rawDigTime(b, t); } catch (_) { raw = 150; } if (!Number.isFinite(raw)) raw = 150; diag(t, raw); }
+                  if (!blind) { try { raw = rawDigTime(b, t); } catch (_) { raw = 150; } if (!Number.isFinite(raw)) raw = 150; }
                   pkt(0, t.position, t.face);
                   swing();
                   if (blind) cur = { pos: t.position, face: t.face, t0: T, at: Date.now(), n: Math.max(3, lastN) + (blindN++ % 4), blind: true };
