@@ -88,15 +88,15 @@
         if (!best) { log('Auto Mine: không có cúp trong túi.'); return set(false); }
         await bot.equip(best, 'hand');
       }
-      // Block under the crosshair, vanilla reach. Not bot.blockAtCursor(): it returns null
+      // Block under the crosshair, 6 block reach. Not bot.blockAtCursor(): it returns null
       // when pitch or yaw is exactly 0 (level look / north) and casts from the top of the head.
       function crosshair(skip) {
         const { position, yaw, pitch, eyeHeight } = bot.entity;
         const c = Math.cos(pitch);
         const dir = position.offset(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c).minus(position);
         const origin = position.offset(0, eyeHeight || 1.62, 0);
-        if (!skip || !skip.size) return bot.world.raycast(origin, dir, 4.5);
-        return bot.world.raycast(origin, dir, 4.5, (blk, iter) => {
+        if (!skip || !skip.size) return bot.world.raycast(origin, dir, 6);
+        return bot.world.raycast(origin, dir, 6, (blk, iter) => {
           if (skip.has(blk.position.x + ',' + blk.position.y + ',' + blk.position.z)) return false;
           const hit = iter.intersect(blk.shapes, blk.position);
           if (!hit) return false;
@@ -163,7 +163,7 @@
                 if (cur) {
                   if (cur.blind) { if (target) cur = null; }                                   // a real block showed up: dig that one
                   else if (isAir(b.blockAt(cur.pos))) { cur = null; }                           // gone (server echo / insta-break)
-                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > 5.4) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
+                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > 7) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
                 }
                 let stopped = false;
                 if (cur && T - cur.t0 >= cur.n && Date.now() - cur.at >= cur.n * 50 - 20) {
