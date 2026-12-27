@@ -10,8 +10,6 @@ const on = (channel) => (cb) => {
 };
 
 contextBridge.exposeInMainWorld('botafk', {
-  appInfo: invoke('app:info'),
-
   // accounts
   listAccounts: invoke('acc:list'),
   saveAccount: invoke('acc:save'),

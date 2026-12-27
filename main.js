@@ -1,13 +1,20 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fork } = require('child_process');
 const { parseProxy, checkProxy } = require('./features-src/proxy');
 
-const { createJournal } = require('./ui/addons/console-journal');
-const { versionOk, VERSION_ERROR } = require('./ui/addons/account-batch-controls');
+
+// supported versions; empty = auto detect
+function versionOk(v) {
+  if (!v) return true;
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(v);
+  if (!m) return false;
+  const x = m[1] * 10000 + m[2] * 100 + +(m[3] || 0);
+  return x >= 12004 && x <= 12106;
+}
 
 let win = null;
 const accounts = new Map();
@@ -64,13 +71,25 @@ function pushAccounts() {
   sendUi('accounts', [...accounts.values()].map(publicAccount));
 }
 
-const journal = createJournal({
-  file: () => path.join(app.getPath('userData'), 'journal.json'),
-  sendUi,
-  ipcMain
-});
+// kick / disconnect history of the whole app
+let journal = null;
+const journalFile = () => path.join(app.getPath('userData'), 'journal.json');
+function loadJournal() {
+  if (!journal) { try { journal = JSON.parse(fs.readFileSync(journalFile(), 'utf8')); } catch (_) {} }
+  if (!Array.isArray(journal)) journal = [];
+  return journal;
+}
+function saveJournal() { try { fs.writeFileSync(journalFile(), JSON.stringify(journal)); } catch (_) {} }
+function addJournal(acc, msg) {
+  const entry = { t: Date.now(), id: acc.id, label: acc.label, kind: msg.kind === 'kick' ? 'kick' : 'disconnect', reason: String(msg.reason || '') };
+  loadJournal().push(entry);
+  if (journal.length > 500) journal.splice(0, journal.length - 500);
+  saveJournal();
+  sendUi('event', { type: 'journal', entry });
+}
+ipcMain.handle('journal:list', () => loadJournal());
+ipcMain.handle('journal:clear', () => { journal = []; saveJournal(); });
 
-ipcMain.handle('app:info', () => ({ version: app.getVersion() }));
 ipcMain.handle('acc:list', () => [...accounts.values()].map(publicAccount));
 
 ipcMain.handle('acc:save', (_evt, input) => {
@@ -166,17 +185,13 @@ async function startAccount(id) {
     if (msg.type === 'log') {
       sendUi('event', { type: 'log', id, text: msg.text });
     }
-    if (msg.type === 'journal' && runners.get(id) === runner) journal.add(acc, msg);
+    if (msg.type === 'journal' && runners.get(id) === runner) addJournal(acc, msg);
     if (msg.type === 'fx') {
       sendUi('event', Object.assign({}, msg, { id }));
     }
     if (msg.type === 'status') {
       runner.status = msg.value === 'stopped' ? 'stopped' : msg.value;
-      if (msg.seller !== undefined || msg.autoeat !== undefined) {
-        runner.features = {
-          autoeat: !!msg.autoeat
-        };
-      }
+      runner.features = { autoeat: !!msg.autoeat };
       sendUi('event', {
         type: 'status',
         id,
@@ -208,8 +223,7 @@ async function startAccount(id) {
       version: acc.version || null,
       loginType: acc.loginType || 'default',
       proxy: acc.proxy || null
-    },
-    unlocked: []
+    }
   });
 
   pushAccounts();
@@ -264,4 +278,3 @@ app.on('before-quit', () => {
   }
 });
 
-module.exports = { dialog };

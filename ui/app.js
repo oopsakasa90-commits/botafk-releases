@@ -1,404 +1,347 @@
+// Accounts, groups, functions, console, journal.
 (() => {
   'use strict';
-
-  const $ = (sel) => document.querySelector(sel);
+  const $ = (s) => document.querySelector(s);
   const api = window.botafk;
-
-  const state = {
-    accounts: [],
-    selected: null,
-    logs: new Map(),
-    editing: null,
-    consoleOpen: true
-  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const toast = (t) => window.dispatchEvent(new CustomEvent('fx-toast', { detail: t }));
+  const load = (key, def) => { try { return JSON.parse(localStorage.getItem(key)) || def; } catch (_) { return def; } };
+  const store = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch (_) {} };
 
   const MAX_LOGS = 600;
-  const STATUS_LABELS = {
-    stopped: 'Đã dừng',
-    connecting: 'Đang kết nối',
-    reconnecting: 'Chờ kết nối lại',
-    online: 'Đang chạy',
-    offline: 'Mất kết nối',
-    wrongpass: 'Sai mật khẩu'
-  };
+  const statusText = (s) => ({ online: 'Đang chạy', connecting: 'Đang kết nối', reconnecting: 'Đang kết nối', wrongpass: 'Sai mật khẩu', stopped: 'Đã dừng' })[s] || 'Mất kết nối';
+  const tone = (s) => (s === 'online' ? 'g' : s === 'connecting' || s === 'reconnecting' ? 'w' : s === 'stopped' ? '' : 'r');
 
-  const THEME_KEY = 'botafk.theme';
-  const DEFAULT_THEME = {
-    accent: '#6ea8ff',
-    accent2: '#b58cff',
-    rainbow: false,
-    bg: 'default',
-    glass: 45
-  };
+  let accounts = [];
+  let groups = load('sa.groups', []); // [{id, name, members: [accId]}]
+  let selected = null;               // acc id or group id
+  let editing = null, seq = 0;
+  const logs = new Map();            // acc id -> [{n, t, text, cls}]
+  const digOn = new Map();           // acc id -> Auto Mine running
+  const ticked = new Set();          // checkboxes
+  const muted = new Set();           // group members unticked in the console
 
-  let theme = loadTheme();
-  let rainbowTimer = null;
-  let rainbowHue = 0;
+  const byId = (id) => accounts.find((a) => a.id === id);
+  const group = () => groups.find((g) => g.id === selected);
+  const targets = () => { const g = group(); return (g ? g.members : [selected]).map(byId).filter(Boolean); };
 
-  function loadTheme() {
-    try {
-      return Object.assign({}, DEFAULT_THEME, JSON.parse(localStorage.getItem(THEME_KEY) || '{}'));
-    } catch (_) {
-      return Object.assign({}, DEFAULT_THEME);
-    }
-  }
-
-  function saveTheme() {
-    try {
-      localStorage.setItem(THEME_KEY, JSON.stringify(theme));
-    } catch (_) {}
-  }
-
-  function applyTheme() {
-    const root = document.documentElement;
-    if (rainbowTimer) {
-      clearInterval(rainbowTimer);
-      rainbowTimer = null;
-    }
-
-    if (theme.rainbow) {
-      rainbowTimer = setInterval(() => {
-        rainbowHue = (rainbowHue + 2) % 360;
-        root.style.setProperty('--accent', `hsl(${rainbowHue}, 85%, 72%)`);
-        root.style.setProperty('--accent2', `hsl(${(rainbowHue + 60) % 360}, 85%, 72%)`);
-      }, 60);
-    } else {
-      root.style.setProperty('--accent', theme.accent);
-      root.style.setProperty('--accent2', theme.accent2);
-    }
-
-    root.classList.remove('bg-default', 'bg-dark', 'bg-light', 'bg-blur');
-    root.classList.add('bg-' + (theme.bg || 'default'));
-
-    if (theme.bg === 'blur') {
-      const alpha = Math.max(0.15, 1 - (Number(theme.glass) || 0) / 100);
-      root.style.setProperty('--panel', `rgba(18, 22, 34, ${alpha.toFixed(2)})`);
-      root.style.setProperty('--panel2', `rgba(24, 29, 44, ${Math.min(1, alpha + 0.08).toFixed(2)})`);
-    } else {
-      root.style.removeProperty('--panel');
-      root.style.removeProperty('--panel2');
-    }
-
-    const a1 = $('#th-accent');
-    const a2 = $('#th-accent2');
-    const rb = $('#th-rainbow');
-    const glRow = $('#th-glass-row');
-    const gl = $('#th-glass');
-    const glVal = $('#th-glass-val');
-
-    if (a1) a1.value = theme.accent;
-    if (a2) a2.value = theme.accent2;
-    if (rb) rb.checked = !!theme.rainbow;
-    document.querySelectorAll('#th-bg button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.bg === theme.bg);
-    });
-    if (glRow) glRow.classList.toggle('hidden', theme.bg !== 'blur');
-    if (gl) gl.value = theme.glass;
-    if (glVal) glVal.textContent = `${theme.glass}%`;
-  }
-
-  function currentAccount() {
-    return state.accounts.find((a) => a.id === state.selected) || null;
-  }
-
-  function makeBtn(text, cls, onClick) {
-    const b = document.createElement('button');
+  // ---------- tabs ----------
+  function tab(acc, member) {
+    const b = el('button', 'v3-acc ' + tone(acc.status) + (acc.id === selected ? ' on' : '') + (member ? ' member' : ''));
     b.type = 'button';
-    b.className = 'btn ' + cls;
-    b.textContent = text;
-    b.addEventListener('click', onClick);
+    const box = el('input'); box.type = 'checkbox'; box.checked = ticked.has(acc.id);
+    box.onclick = (e) => { e.stopPropagation(); ticked[box.checked ? 'add' : 'delete'](acc.id); renderTabs(); };
+    const text = el('span'); text.append(el('b', '', acc.label), el('small', '', statusText(acc.status)));
+    b.append(box, el('span', 'dot'), text);
+    b.title = 'Chuột giữa: sửa / xóa acc';
+    b.onclick = () => select(acc.id);
+    b.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); };
+    b.onauxclick = (e) => { if (e.button === 1) openAccount(acc); };
     return b;
   }
 
-  function addLog(id, text, cls = '') {
-    if (!state.logs.has(id)) state.logs.set(id, []);
-    const list = state.logs.get(id);
-    list.push({
-      t: new Date().toLocaleTimeString('vi-VN'),
-      text,
-      cls
-    });
-    if (list.length > MAX_LOGS) list.splice(0, list.length - MAX_LOGS);
-    if (id === state.selected) renderLogs();
-  }
-
-  function renderLogs() {
-    const el = $('#logs');
-    if (!el) return;
-    const list = state.logs.get(state.selected) || [];
-    el.innerHTML = '';
-    for (const item of list) {
-      const row = document.createElement('div');
-      row.className = item.cls;
-      const t = document.createElement('span');
-      t.className = 't';
-      t.textContent = `[${item.t}] `;
-      row.append(t, document.createTextNode(item.text));
-      el.append(row);
+  function renderTabs() {
+    const box = $('#v3-accs'); box.textContent = '';
+    if (!accounts.length) box.append(el('div', 'v3-noacc', 'Chưa có acc. Bấm “+ Thêm acc”.'));
+    for (const g of groups) {
+      const members = g.members.map(byId).filter(Boolean);
+      const online = members.filter((a) => a.status === 'online').length;
+      const b = el('button', 'v3-acc ' + (online === members.length ? 'g' : online ? 'w' : '') + (g.id === selected ? ' on' : ''));
+      b.type = 'button';
+      const check = el('input'); check.type = 'checkbox'; check.checked = members.every((a) => ticked.has(a.id));
+      check.onclick = (e) => { e.stopPropagation(); members.forEach((a) => ticked[check.checked ? 'add' : 'delete'](a.id)); renderTabs(); };
+      const text = el('span'); text.append(el('b', '', g.name), el('small', '', `Đang chạy ${online}/${members.length}`));
+      const x = el('span', 'x', '✕'); x.title = 'Tách group';
+      x.onclick = (e) => {
+        e.stopPropagation();
+        groups = groups.filter((o) => o !== g); store('sa.groups', groups);
+        select(selected === g.id ? (members[0] || {}).id : selected);
+      };
+      b.append(check, el('span', 'dot'), text, x);
+      b.onclick = () => select(g.id);
+      box.append(b, ...members.map((a) => tab(a, true)));
     }
-    el.scrollTop = el.scrollHeight;
+    const grouped = new Set(groups.flatMap((g) => g.members));
+    box.append(...accounts.filter((a) => !grouped.has(a.id)).map((a) => tab(a)));
   }
 
-  function renderAccounts() {
-    const cards = $('#cards');
-    const empty = $('#empty');
-    if (!cards) return;
-    cards.innerHTML = '';
-    if (empty) empty.classList.toggle('hidden', state.accounts.length > 0);
+  $('#btn-group').onclick = () => {
+    const members = accounts.filter((a) => ticked.has(a.id)).map((a) => a.id);
+    if (members.length < 2) return toast('Tick ít nhất 2 acc để gộp group.');
+    // an acc belongs to one group only
+    groups = groups.map((g) => ({ ...g, members: g.members.filter((id) => !members.includes(id)) })).filter((g) => g.members.length > 1);
+    let n = 1; while (groups.some((g) => g.name === 'Group ' + n)) n++;
+    const g = { id: 'grp_' + Date.now(), name: 'Group ' + n, members };
+    groups.push(g); store('sa.groups', groups);
+    ticked.clear(); select(g.id);
+  };
 
-    for (const acc of state.accounts) {
-      const card = document.createElement('div');
-      card.className = 'card' + (acc.running ? ' running' : '') + (acc.id === state.selected ? ' selected' : '');
-
-      const title = document.createElement('h4');
-      title.textContent = acc.label;
-
-      const sub = document.createElement('div');
-      sub.className = 'sub';
-      sub.textContent = `${acc.username} @ ${acc.host}:${acc.port}` + (acc.version ? ` · ${acc.version}` : '');
-
-      const pill = document.createElement('span');
-      pill.className = 'pill ' + acc.status;
-      pill.textContent = STATUS_LABELS[acc.status] || acc.status;
-
-      const tags = document.createElement('div');
-      tags.className = 'features';
-      const eatTag = document.createElement('span');
-      eatTag.className = 'tag' + (acc.features && acc.features.autoeat ? ' on' : '');
-      eatTag.textContent = 'Ăn';
-      tags.append(eatTag);
-
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-      actions.append(
-        makeBtn(acc.running ? 'Dừng' : 'Chạy', acc.running ? 'danger' : 'primary', () => {
-          if (acc.running) api.stopAccount(acc.id);
-          else startAcc(acc.id);
-        }),
-        makeBtn('Console', 'ghost', () => selectAccount(acc.id)),
-        makeBtn('Sửa', 'ghost', () => openAccountModal(acc)),
-        makeBtn('Xóa', 'ghost danger', () => deleteAcc(acc))
-      );
-
-      card.append(title, sub, pill, tags, actions);
-      card.addEventListener('click', (e) => {
-        if (e.target.tagName !== 'BUTTON') selectAccount(acc.id);
-      });
-      cards.append(card);
+  // ---------- selection ----------
+  let shownKey = '';
+  function select(id) {
+    if (id !== selected) muted.clear();
+    selected = id || null;
+    renderAll();
+  }
+  function renderAll() {
+    const list = targets(), g = group();
+    renderTabs();
+    $('#v3-who').textContent = list.length ? '· ' + (g ? g.name : list[0].label) : '';
+    $('#side-empty').classList.toggle('hidden', !!list.length);
+    $('#side-buttons').classList.toggle('hidden', !list.length);
+    renderFns();
+    $('#console-target').textContent = list.length ? (g ? g.name : list[0].label) : 'chưa chọn acc';
+    const chips = $('#console-members'); chips.textContent = '';
+    if (g) for (const a of list) {
+      const chip = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = !muted.has(a.id);
+      c.onchange = () => { muted[c.checked ? 'delete' : 'add'](a.id); renderLogs(); };
+      chip.append(c, a.label); chips.append(chip);
     }
-  }
-
-  function renderSidebar() {
-    const acc = currentAccount();
-    const empty = $('#side-empty');
-    const btns = $('#side-buttons');
-    const target = $('#console-target');
-
-    if (target) target.textContent = acc ? acc.label : 'chưa chọn acc';
-    if (empty) empty.classList.toggle('hidden', !!acc);
-    if (btns) btns.classList.toggle('hidden', !acc);
-
-    document.querySelectorAll('#side-buttons .fn').forEach((btn) => {
-      const fn = btn.dataset.fn;
-      if (fn === 'autoeat') {
-        btn.classList.toggle('on', !!(acc && acc.features && acc.features.autoeat));
-      } else if (fn === 'console') {
-        btn.classList.toggle('on', state.consoleOpen);
-      }
-    });
-  }
-
-  function selectAccount(id) {
-    state.selected = id;
-    renderAccounts();
-    renderSidebar();
     renderLogs();
+    const key = list.map((a) => a.id + a.label + a.running).join('|');
+    if (key !== shownKey) { shownKey = key; window.Inventory.show(list); }
   }
 
-  async function startAcc(id) {
-    const res = await api.startAccount(id);
-    if (res && !res.ok) addLog(id, res.msg || 'Không thể chạy acc.', 'err');
+  // ---------- functions (one click drives every acc of the selection) ----------
+  const DIRS = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
+  const LOOKS = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
+  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false };
+  const digStore = load('sa.autodig', {});
+  const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id]);
+  const eatOn = (a) => !!(a.features && a.features.autoeat);
+  const all = (test) => { const l = targets(); return l.length > 0 && l.every(test); };
+
+  function renderFns() {
+    $('#fn-autoeat').classList.toggle('on', all(eatOn));
+    $('#fn-autodig').classList.toggle('on', all((a) => digOn.get(a.id)));
   }
-
-  async function deleteAcc(acc) {
-    if (!confirm(`Xóa acc "${acc.label}"?`)) return;
-    await api.deleteAccount(acc.id);
-    if (state.selected === acc.id) state.selected = null;
-    await refreshAccounts();
+  async function command(acc, line) {
+    const r = await api.sendCommand(acc.id, line);
+    if (r && !r.ok) addLog(acc.id, r.msg || 'Gửi lệnh thất bại.', 'err');
   }
+  const pushDig = (id, on) => command(byId(id), '!autodig ' + JSON.stringify(Object.assign(digCfg(id), { on })));
+  const pushSend = (id) => api.sendCommand(id, '!autosend ' + JSON.stringify({ leader: digCfg(id).leader, auto: digCfg(id).auto }));
 
-  async function sendCmd(line) {
-    if (!state.selected) return;
-    const res = await api.sendCommand(state.selected, line);
-    if (res && !res.ok) addLog(state.selected, res.msg || 'Gửi lệnh thất bại.', 'err');
-  }
+  $('#fn-autoeat').onclick = () => { const on = !all(eatOn); targets().forEach((a) => command(a, '!autoeat ' + (on ? 'on' : 'off'))); };
+  $('#fn-autodig').onclick = () => { const on = !all((a) => digOn.get(a.id)); targets().forEach((a) => pushDig(a.id, on)); };
 
-  function openAccountModal(acc) {
-    state.editing = acc ? acc.id : null;
-    const form = $('#acc-form');
-    form.reset();
-    $('#modal-title').textContent = acc ? 'Sửa acc game' : 'Thêm acc game';
-    $('#acc-msg').textContent = '';
-
-    if (acc) {
-      form.label.value = acc.label;
-      form.host.value = acc.host;
-      form.port.value = acc.port;
-      form.username.value = acc.username;
-      form.version.value = acc.version || '';
-      form.loginType.value = acc.loginType || 'default';
-      form.proxy.value = acc.proxy || '';
-      form.password.placeholder = 'Để trống nếu giữ nguyên';
-    } else {
-      form.password.placeholder = '';
+  let draft = null;
+  const digForm = $('#dig-form');
+  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; };
+  $('#fn-autodig').oncontextmenu = (e) => {
+    e.preventDefault();
+    if (!targets().length) return;
+    draft = digCfg(targets()[0].id);
+    digForm.home.value = draft.home; digForm.leader.value = draft.leader; digForm.auto.checked = draft.auto; paint();
+    $('#dig-modal').classList.remove('hidden');
+  };
+  digForm.addEventListener('click', (e) => {
+    const k = e.target.dataset.k;
+    if (k) { const keys = Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
+  });
+  digForm.onsubmit = (e) => {
+    e.preventDefault();
+    let home = digForm.home.value.trim() || '/home';
+    if (home[0] !== '/') home = '/' + home;
+    Object.assign(draft, { home, leader: digForm.leader.value.trim(), auto: digForm.auto.checked });
+    for (const a of targets()) {
+      digStore[a.id] = Object.assign({}, draft); store('sa.autodig', digStore);
+      if (a.running) { pushSend(a.id); if (digOn.get(a.id)) pushDig(a.id, true); }
     }
+    $('#dig-modal').classList.add('hidden');
+  };
+
+  // ---------- console ----------
+  function addLog(id, text, cls) {
+    if (!logs.has(id)) logs.set(id, []);
+    const list = logs.get(id);
+    list.push({ n: ++seq, t: new Date().toLocaleTimeString('vi-VN'), text, cls: cls || '' });
+    if (list.length > MAX_LOGS) list.splice(0, list.length - MAX_LOGS);
+    if (targets().some((a) => a.id === id)) scheduleLogs();
+  }
+  let logFrame = 0;
+  const scheduleLogs = () => { if (!logFrame) logFrame = requestAnimationFrame(() => { logFrame = 0; renderLogs(); }); };
+  function renderLogs() {
+    const box = $('#logs'), list = targets().filter((a) => !muted.has(a.id)), tagged = !!group();
+    const rows = list.flatMap((a) => (logs.get(a.id) || []).map((r) => ({ r, a }))).sort((x, y) => x.r.n - y.r.n).slice(-MAX_LOGS);
+    box.textContent = '';
+    for (const { r, a } of rows) {
+      const row = el('div', r.cls);
+      row.append(el('span', 't', `[${r.t}] ` + (tagged ? `${a.label}: ` : '')), r.text);
+      box.append(row);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+  $('#cmd-form').onsubmit = (e) => {
+    e.preventDefault();
+    const input = $('#cmd-input'), line = input.value.trim();
+    if (!line) return;
+    input.value = '';
+    targets().filter((a) => !muted.has(a.id)).forEach((a) => command(a, line));
+  };
+
+  // ---------- account dialog ----------
+  async function refresh() { accounts = await api.listAccounts(); fix(); renderAll(); }
+  function fix() {
+    const ids = new Set(accounts.map((a) => a.id));
+    const kept = groups.map((g) => ({ ...g, members: g.members.filter((id) => ids.has(id)) })).filter((g) => g.members.length > 1);
+    if (JSON.stringify(kept) !== JSON.stringify(groups)) { groups = kept; store('sa.groups', groups); }
+    if (!byId(selected) && !group()) selected = (groups[0] || accounts[0] || {}).id || null;
+  }
+  function openAccount(acc) {
+    editing = acc ? acc.id : null;
+    const f = $('#acc-form'); f.reset();
+    $('#modal-title').firstChild.nodeValue = acc ? 'Sửa acc game ' : 'Thêm acc game ';
+    $('#acc-msg').textContent = '';
+    $('#acc-delete').classList.toggle('hidden', !acc);
+    if (acc) for (const k of ['label', 'host', 'port', 'username', 'version', 'loginType', 'proxy']) f.elements[k].value = acc[k] || (k === 'loginType' ? 'default' : '');
+    f.password.placeholder = acc ? 'Để trống nếu giữ nguyên' : '';
     $('#modal').classList.remove('hidden');
   }
-
-  function closeAccountModal() {
-    $('#modal').classList.add('hidden');
-  }
-
-  async function refreshAccounts() {
-    state.accounts = await api.listAccounts();
-    if (state.selected && !state.accounts.some((a) => a.id === state.selected)) {
-      state.selected = null;
-    }
-    renderAccounts();
-    renderSidebar();
-  }
-
-  // Bind UI events
-  $('#btn-add')?.addEventListener('click', () => openAccountModal(null));
-  $('#acc-cancel')?.addEventListener('click', closeAccountModal);
-  $('#modal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'modal') closeAccountModal();
-  });
-
-  $('#btn-settings')?.addEventListener('click', () => $('#settings-modal')?.classList.remove('hidden'));
-  $('#btn-theme')?.addEventListener('click', () => $('#theme-modal')?.classList.remove('hidden'));
-  $('#th-close')?.addEventListener('click', () => $('#theme-modal')?.classList.add('hidden'));
-
-  document.querySelectorAll('[data-close]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.getElementById(btn.dataset.close)?.classList.add('hidden');
-    });
-  });
-
-  $('#th-accent')?.addEventListener('input', (e) => { theme.accent = e.target.value; theme.rainbow = false; saveTheme(); applyTheme(); });
-  $('#th-accent2')?.addEventListener('input', (e) => { theme.accent2 = e.target.value; theme.rainbow = false; saveTheme(); applyTheme(); });
-  $('#th-rainbow')?.addEventListener('change', (e) => { theme.rainbow = e.target.checked; saveTheme(); applyTheme(); });
-  $('#th-glass')?.addEventListener('input', (e) => { theme.glass = Number(e.target.value); saveTheme(); applyTheme(); });
-  $('#th-reset')?.addEventListener('click', () => { theme = Object.assign({}, DEFAULT_THEME); saveTheme(); applyTheme(); });
-
-  document.querySelectorAll('#th-bg button[data-bg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      theme.bg = btn.dataset.bg;
-      saveTheme();
-      applyTheme();
-    });
-  });
-
-  document.querySelectorAll('#side-buttons .fn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const fn = btn.dataset.fn;
-      if (fn === 'help') {
-        $('#help-modal')?.classList.remove('hidden');
-        return;
-      }
-      if (fn === 'console') {
-        state.consoleOpen = !state.consoleOpen;
-        $('#console-panel')?.classList.toggle('hidden', !state.consoleOpen);
-        renderSidebar();
-        return;
-      }
-      if (!state.selected) return;
-      if (fn === 'autoeat') {
-        await sendCmd('!autoeat');
-      }
-    });
-  });
-
-  $('#acc-check-proxy')?.addEventListener('click', async () => {
-    const btn = $('#acc-check-proxy');
-    const f = $('#acc-form');
-    const msg = $('#acc-msg');
-    if (!f.host.value.trim()) {
-      msg.textContent = 'Nhập IP server trước khi kiểm tra proxy.';
-      return;
-    }
-    btn.disabled = true;
-    msg.textContent = 'Đang kiểm tra proxy...';
+  const closeAccount = () => $('#modal').classList.add('hidden');
+  $('#btn-add').onclick = () => openAccount(null);
+  $('#acc-cancel').onclick = closeAccount;
+  $('#acc-delete').onclick = async () => {
+    const acc = byId(editing);
+    if (!acc || !confirm(`Xóa acc "${acc.label}"?`)) return;
+    closeAccount(); ticked.delete(acc.id);
+    await api.deleteAccount(acc.id); await refresh();
+  };
+  $('#acc-check-proxy').onclick = async () => {
+    const btn = $('#acc-check-proxy'), f = $('#acc-form'), msg = $('#acc-msg');
+    if (!f.host.value.trim()) return (msg.textContent = 'Nhập IP server trước khi kiểm tra proxy.');
+    btn.disabled = true; msg.textContent = 'Đang kiểm tra proxy...';
     try {
-      const r = await Promise.race([
-        api.checkProxy({ proxy: f.proxy.value, host: f.host.value, port: f.port.value }),
-        new Promise((res) => setTimeout(() => res({ ok: false, msg: 'Hết thời gian dò proxy' }), 15000))
-      ]);
+      const r = await api.checkProxy({ proxy: f.proxy.value, host: f.host.value, port: f.port.value });
       msg.textContent = (r && r.ok ? '✔ ' : '✘ ') + ((r && r.msg) || 'Dò proxy lỗi');
-    } catch (err) {
-      msg.textContent = '✘ ' + ((err && err.message) || 'Dò proxy lỗi');
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  $('#acc-form')?.addEventListener('submit', async (e) => {
+    } catch (err) { msg.textContent = '✘ ' + err.message; }
+    btn.disabled = false;
+  };
+  $('#acc-form').onsubmit = async (e) => {
     e.preventDefault();
-    const f = e.target;
-    const res = await api.saveAccount({
-      id: state.editing,
-      label: f.label.value,
-      host: f.host.value,
-      port: f.port.value,
-      username: f.username.value,
-      password: f.password.value,
-      version: f.version.value,
-      loginType: f.loginType.value,
-      proxy: f.proxy.value
-    });
-    if (!res.ok) {
-      $('#acc-msg').textContent = res.msg;
-      return;
-    }
-    closeAccountModal();
-    await refreshAccounts();
-  });
+    const f = e.target, input = { id: editing };
+    for (const k of ['label', 'host', 'port', 'username', 'password', 'version', 'loginType', 'proxy']) input[k] = f.elements[k].value;
+    const res = await api.saveAccount(input);
+    if (!res.ok) return ($('#acc-msg').textContent = res.msg);
+    closeAccount(); await refresh(); select(res.id);
+  };
 
-  $('#cmd-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = $('#cmd-input');
-    const line = input.value.trim();
-    if (!line || !state.selected) return;
-    input.value = '';
-    await sendCmd(line);
-  });
-
-  api.onAccounts((list) => {
-    state.accounts = list || [];
-    renderAccounts();
-    renderSidebar();
-  });
-
-  api.onEvent((evt) => {
-    if (!evt) return;
-    if (evt.type === 'log') {
-      const cls = /lỗi|sai mật khẩu|bị kick|!!!/i.test(evt.text)
-        ? 'err'
-        : /đã vào server|đã xuất hiện/i.test(evt.text) ? 'ok' : '';
-      if (evt.id) addLog(evt.id, evt.text, cls);
-      else if (state.selected) addLog(state.selected, evt.text, cls);
-    } else if (evt.type === 'status' && evt.id) {
-      const acc = state.accounts.find((a) => a.id === evt.id);
-      if (acc) {
-        acc.status = evt.status;
-        acc.running = evt.status !== 'stopped';
-        acc.features = evt.features || {};
-        renderAccounts();
-        if (evt.id === state.selected) renderSidebar();
+  // ---------- batch bar: Auto Code / Run / Stop on ticked accs ----------
+  const getCodes = () => { const a = load('sa.autocode', []); return Array.isArray(a) ? a : []; };
+  let mode = null;
+  const bar = $('#batch');
+  const make = (m, label, cls) => {
+    const b = el('button', 'btn ' + cls, label); b.type = 'button';
+    b.onclick = () => run(m);
+    b.dataset.m = m; b.dataset.label = label; bar.append(b); return b;
+  };
+  const codeBtn = make('code', 'Auto Code', 'ghost wide'); codeBtn.title = 'Chuột giữa: nhập lệnh';
+  make('run', '▶ Run', 'ghost'); make('stop', '⏹ Stop', 'ghost danger');
+  const allLabel = el('label', 'muted wide hidden'), allBox = el('input'); allBox.type = 'checkbox';
+  allLabel.append(allBox, 'Chọn tất cả'); bar.append(allLabel);
+  allBox.onchange = () => { ticked.clear(); if (allBox.checked) accounts.forEach((a) => ticked.add(a.id)); renderTabs(); };
+  function setMode(m) {
+    mode = m;
+    allLabel.classList.toggle('hidden', !m); allBox.checked = false;
+    bar.querySelectorAll('button').forEach((b) => { const on = b.dataset.m === m; b.textContent = on ? '✔ Apply' : b.dataset.label; b.classList.toggle('primary', on); });
+  }
+  async function run(m) {
+    if (m === 'code' && !getCodes().length) return openCodes();
+    if (mode !== m) return setMode(m);
+    if (!ticked.size) return toast('Hãy tick ít nhất 1 acc.');
+    setMode(null);
+    const list = accounts.filter((a) => ticked.has(a.id)), codes = getCodes();
+    ticked.clear(); renderTabs();
+    const errors = (await Promise.all(list.map(async (a) => {
+      let r = null;
+      if (m === 'run') r = a.running ? null : await api.startAccount(a.id);
+      else if (m === 'stop') r = a.running ? await api.stopAccount(a.id) : null;
+      else for (let i = 0; i < codes.length; i++) { // 1 s apart to avoid spam kicks
+        if (i) await sleep(1000);
+        r = await api.sendCommand(a.id, codes[i]);
+        if (r && !r.ok) break;
       }
+      return r && !r.ok ? a.label + ': ' + r.msg : null;
+    }))).filter(Boolean);
+    if (errors.length) toast(errors.join(' | '));
+  }
+  const codeList = $('#code-list');
+  function addRow(value) {
+    const row = el('label'), input = el('input'), del = el('button', 'btn ghost danger small-btn', '×');
+    row.style.cssText = 'display:flex;flex-direction:row;align-items:center;gap:8px';
+    input.maxLength = 250; input.value = value || ''; input.placeholder = '/code ...'; input.style.cssText = 'flex:1;margin:0';
+    del.type = 'button'; del.onclick = () => { row.remove(); if (!codeList.children.length) addRow(); };
+    row.append(input, del); codeList.append(row); return input;
+  }
+  function openCodes() {
+    codeList.textContent = '';
+    (getCodes().length ? getCodes() : ['']).forEach(addRow);
+    $('#code-modal').classList.remove('hidden');
+    codeList.querySelector('input').focus();
+  }
+  codeBtn.onauxclick = (e) => { if (e.button === 1) openCodes(); };
+  $('#code-add').onclick = () => addRow().focus();
+  $('#code-form').onsubmit = (e) => {
+    e.preventDefault();
+    store('sa.autocode', [...codeList.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean));
+    $('#code-modal').classList.add('hidden');
+  };
+  for (const id of ['code-modal', 'dig-modal', 'modal']) {
+    $('#' + id).addEventListener('click', (e) => { if (e.target.id === id || e.target.hasAttribute('data-x')) $('#' + id).classList.add('hidden'); });
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMode(null); });
+
+  // ---------- journal (whole app) ----------
+  let journal = [];
+  function renderJournal() {
+    const box = $('#journal-list'); box.textContent = '';
+    const count = { kick: 0, disconnect: 0 };
+    for (const e of journal) {
+      count[e.kind]++;
+      const row = el('div', e.kind === 'kick' ? 'err' : '');
+      row.append(el('span', 't', '[' + new Date(e.t).toLocaleString('vi-VN') + '] '), `${e.label} · ${e.kind === 'kick' ? 'Kick' : 'Mất kết nối'}${e.reason ? ': ' + e.reason : ''}`);
+      box.append(row);
+    }
+    const last = journal[journal.length - 1];
+    $('#journal-sum').textContent = last ? `${count.kick} kick · ${count.disconnect} mất kết nối · gần nhất: ${last.label} ${new Date(last.t).toLocaleTimeString('vi-VN')}` : 'Chưa có sự cố.';
+    box.scrollTop = box.scrollHeight;
+  }
+  $('#journal-clear').onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm('Xóa toàn bộ nhật ký?')) return;
+    await api.clearJournal(); journal = []; renderJournal();
+  };
+
+  // ---------- pages ----------
+  document.querySelectorAll('.v3-n').forEach((b) => {
+    b.onclick = () => {
+      const p = b.dataset.p;
+      document.querySelectorAll('.v3-n').forEach((o) => o.classList.toggle('on', o === b));
+      $('#v3-home').classList.toggle('hidden', p !== 'home'); $('#v3-set').classList.toggle('hidden', p !== 'set');
+      $('#v3-t').textContent = p === 'set' ? 'Cài đặt' : 'Trang chủ';
+      $('#v3-s').textContent = p === 'set' ? 'Tùy chỉnh ứng dụng' : 'Tổng quan và điều khiển';
+    };
+  });
+
+  // ---------- events ----------
+  api.onAccounts((list) => { accounts = list || []; fix(); renderAll(); });
+  api.onEvent((e) => {
+    if (e.type === 'log' && e.id) addLog(e.id, e.text, /lỗi|sai mật khẩu|bị kick|!!!/i.test(e.text) ? 'err' : /đã vào server|đã xuất hiện/i.test(e.text) ? 'ok' : '');
+    else if (e.type === 'fx' && e.kind === 'autodig') { digOn.set(e.id, e.on); renderFns(); }
+    else if (e.type === 'fx' && e.kind === 'inv') window.Inventory.update(e.id, e.data);
+    else if (e.type === 'fx' && e.kind === 'ready') { window.Inventory.rewatch(e.id); if (digCfg(e.id).auto) pushSend(e.id); }
+    else if (e.type === 'journal') { journal.push(e.entry); if (journal.length > 500) journal.shift(); renderJournal(); }
+    else if (e.type === 'status' && e.id) {
+      const acc = byId(e.id);
+      if (!acc) return;
+      const changed = acc.status !== e.status;
+      acc.status = e.status; acc.running = e.status !== 'stopped'; acc.features = e.features || {};
+      if (e.status === 'stopped') { digOn.delete(e.id); window.Inventory.drop(e.id); }
+      if (changed) renderAll(); else renderFns();
     }
   });
 
-  applyTheme();
-  refreshAccounts();
+  api.listJournal().then((l) => { journal = l; renderJournal(); });
+  refresh();
 })();

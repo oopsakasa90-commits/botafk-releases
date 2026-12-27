@@ -1,6 +1,6 @@
 // Login type "Zow": compass -> "[Chế Độ] → SKYBLOCK" -> SKYFREE (matched by item name). Runs in the runner process.
 'use strict';
-const { plain } = require('./reconnect-login');
+const { plain } = require('./text');
 
 // server uses small-caps letters: map them back to a-z
 const CAPS = 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢғ', PLAIN = 'abcdefghijklmnopqrstuvwyzf';

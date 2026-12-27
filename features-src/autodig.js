@@ -1,13 +1,12 @@
-// Auto Mine: settings widget (renderer) + forward digging (runner process).
+// Auto Mine (runner process): forward digging, dig time, leader auto send.
+'use strict';
 (function () {
-  'use strict';
   const DIRS = { east: -Math.PI / 2, west: Math.PI / 2, south: Math.PI, north: 0 }; // cycle order E>W>S>N
   const DIR_LABEL = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: Math.PI / 4, down: -Math.PI / 4, level: 0 };
   const LOOK_LABEL = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
   const DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false };
 
-  if (typeof module !== 'undefined' && module.exports) {
     const PICKS = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'].map((m) => m + '_pickaxe');
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const FACES = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -88,15 +87,15 @@
         if (!best) { log('Auto Mine: không có cúp trong túi.'); return set(false); }
         await bot.equip(best, 'hand');
       }
-      // Block under the crosshair, 6 block reach. Not bot.blockAtCursor(): it returns null
+      // Block under the crosshair, vanilla reach. Not bot.blockAtCursor(): it returns null
       // when pitch or yaw is exactly 0 (level look / north) and casts from the top of the head.
       function crosshair(skip) {
         const { position, yaw, pitch, eyeHeight } = bot.entity;
         const c = Math.cos(pitch);
         const dir = position.offset(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c).minus(position);
         const origin = position.offset(0, eyeHeight || 1.62, 0);
-        if (!skip || !skip.size) return bot.world.raycast(origin, dir, 6);
-        return bot.world.raycast(origin, dir, 6, (blk, iter) => {
+        if (!skip || !skip.size) return bot.world.raycast(origin, dir, 4.5);
+        return bot.world.raycast(origin, dir, 4.5, (blk, iter) => {
           if (skip.has(blk.position.x + ',' + blk.position.y + ',' + blk.position.z)) return false;
           const hit = iter.intersect(blk.shapes, blk.position);
           if (!hit) return false;
@@ -163,7 +162,7 @@
                 if (cur) {
                   if (cur.blind) { if (target) cur = null; }                                   // a real block showed up: dig that one
                   else if (isAir(b.blockAt(cur.pos))) { cur = null; }                           // gone (server echo / insta-break)
-                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > 7) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
+                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > 5.4) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
                 }
                 let stopped = false;
                 if (cur && T - cur.t0 >= cur.n && Date.now() - cur.at >= cur.n * 50 - 20) {
@@ -224,83 +223,4 @@
         }
       };
     };
-    return;
-  }
-
-  // ---------- renderer ----------
-  const KEY = 'sa.autodig', running = new Map();
-  let store = {};
-  try { store = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) {}
-  const $ = (s) => document.querySelector(s);
-  const selectedId = async () => {
-    const i = [...document.querySelectorAll('#cards .card')].findIndex((c) => c.classList.contains('selected'));
-    const list = await window.botafk.listAccounts();
-    return i < 0 || !list[i] ? null : list[i].id;
-  };
-  const get = (id) => Object.assign({}, DEFAULTS, store[id]);
-  async function push(id, on) {
-    const r = await window.botafk.sendCommand(id, '!autodig ' + JSON.stringify(Object.assign(get(id), { on })));
-    if (r && !r.ok) window.dispatchEvent(new CustomEvent('fx-toast', { detail: r.msg }));
-  }
-
-  const pushSend = (id) => window.botafk.sendCommand(id, '!autosend ' + JSON.stringify({ leader: get(id).leader, auto: get(id).auto }));
-
-  function init() {
-    const bar = $('#side-buttons');
-    if (!bar) return;
-    const btn = document.createElement('button');
-    btn.className = 'fn'; btn.dataset.fn = 'autodig';
-    btn.dataset.ic = '⛏️'; btn.dataset.off = 'TẮT'; btn.dataset.on = 'BẬT';
-    btn.innerHTML = '<span class="v3-w"><b>Auto Mine</b><small>Đào block trước mặt</small></span>';
-    bar.insertBefore(btn, bar.querySelector('[data-fn="console"]'));
-
-    const modal = document.createElement('div');
-    modal.className = 'modal hidden';
-    modal.innerHTML = '<form class="modal-card v3-mc"><h3 data-ic="⛏️" data-sub="Đào liên tục và gửi kho cho leader">Auto Mine </h3>' +
-      '<div class="theme-row"><span>Hướng đào</span><button type="button" class="btn ghost" data-k="dir"></button></div>' +
-      '<div class="theme-row"><span>Góc nhìn</span><button type="button" class="btn ghost" data-k="look"></button></div>' +
-      '<label>Lệnh về nhà<input name="home" placeholder="/home" maxlength="60"></label>' +
-      '<label>Leader send <span class="muted">(tên player nhận kho)</span><input name="leader" placeholder="Tên leader" maxlength="32" pattern="[A-Za-z0-9_.]*"></label>' +
-      '<label class="theme-row"><span class="set-text"><b>Auto send</b><span class="muted">Khi vào cụm và mỗi 6 giờ: /kho send (leader) all</span></span><input type="checkbox" name="auto" style="flex:none;width:18px;height:18px;margin:0;accent-color:var(--accent)"></label>' +
-      '<div class="modal-actions"><button type="button" class="btn ghost" data-x>Hủy</button><button class="btn primary">Lưu</button></div></form>';
-    document.body.appendChild(modal);
-    const form = modal.firstChild;
-    let draft = null, editing = null;
-    const paint = () => {
-      form.querySelector('[data-k="dir"]').textContent = DIR_LABEL[draft.dir];
-      form.querySelector('[data-k="look"]').textContent = LOOK_LABEL[draft.look];
-    };
-    const close = () => modal.classList.add('hidden');
-    modal.addEventListener('click', (e) => {
-      const k = e.target.dataset.k;
-      if (k) { const keys = Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
-      if (e.target === modal || e.target.hasAttribute('data-x')) close();
-    });
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      let home = form.home.value.trim() || '/home';
-      if (home[0] !== '/') home = '/' + home;
-      store[editing] = Object.assign(draft, { home, leader: form.leader.value.trim(), auto: form.auto.checked });
-      try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (_) {}
-      pushSend(editing);
-      if (running.get(editing)) push(editing, true);
-      close();
-    });
-    btn.addEventListener('click', async () => { const id = await selectedId(); if (id) push(id, !running.get(id)); });
-    btn.addEventListener('contextmenu', async (e) => {
-      e.preventDefault();
-      editing = await selectedId();
-      if (!editing) return;
-      draft = get(editing); form.home.value = draft.home; form.leader.value = draft.leader; form.auto.checked = draft.auto; paint();
-      modal.classList.remove('hidden');
-    });
-    const sync = async () => { const on = !!running.get(await selectedId()); if (btn.classList.contains('on') !== on) btn.classList.toggle('on', on); };
-    new MutationObserver(sync).observe($('#cards'), { childList: true, subtree: true });
-    window.botafk.onEvent((e) => {
-      if (e.type === 'status' && e.status === 'online' && get(e.id).auto) pushSend(e.id);
-      if (e.type === 'fx' && e.kind === 'autodig') { running.set(e.id, e.on); sync(); }
-      if (e.type === 'status' && e.status === 'stopped') { running.delete(e.id); sync(); }
-    });
-  }
-  document.addEventListener('DOMContentLoaded', init);
 })();

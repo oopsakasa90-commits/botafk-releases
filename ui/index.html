@@ -13,41 +13,39 @@
 
   <!-- Màn hình chính -->
   <section id="main" class="screen">
-    <header class="topbar">
-      <div class="brand"><img class="app-logo" src="logo.svg" alt="">Secret-AF</div>
-      <div class="spacer"></div>
-      <button id="btn-settings" class="btn ghost icon-btn" title="Cài đặt" aria-label="Cài đặt"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-      <button id="btn-add" class="btn primary">+ Thêm acc</button>
-    </header>
-
-    <div class="body">
-      <aside id="sidebar" class="sidebar">
-        <div class="side-title">Chức năng</div>
-        <div id="side-empty" class="side-empty muted">Chọn một acc để dùng chức năng.</div>
-        <div id="side-buttons" class="side-buttons hidden">
-          <button class="fn" data-fn="autoeat" title="Bấm để bật/tắt">Auto eat</button>
-          <button class="fn" data-fn="console" title="Mở/đóng cửa sổ console">Console</button>
-          <button class="fn" data-fn="help" title="Bấm trái hoặc phải: mở hướng dẫn">Help</button>
-        </div>
+    <div class="v3">
+      <aside class="v3-side">
+        <div class="v3-brand"><img class="v3-logo" src="logo.svg" alt=""><div><b>Secret-AF</b><small>v3.7.1</small></div></div>
+        <nav><button class="v3-n on" data-p="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Trang chủ</button><button class="v3-n" data-p="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Cài đặt</button></nav>
+        <div class="v3-sec">Tab acc game</div>
+        <div id="v3-accs" class="v3-accs"></div>
+        <div id="v3-addslot"><div id="batch" class="batch"></div><button id="btn-group" class="btn ghost" type="button">+ Group acc</button><button id="btn-add" class="btn primary" type="button">+ Thêm acc</button></div>
       </aside>
-
-      <div class="main-area">
-        <main class="content">
-          <div id="cards" class="cards"></div>
-          <div id="empty" class="empty hidden">Chưa có acc nào. Bấm “+ Thêm acc” để thêm acc game.</div>
-        </main>
-
-        <section id="console-panel" class="console-panel hidden">
-          <div class="console-head">
-            <span class="muted">Console của:</span>
-            <strong id="console-target">chưa chọn acc</strong>
-          </div>
-          <div id="logs" class="logs"></div>
-          <form id="cmd-form" class="cmd-form">
-            <input id="cmd-input" placeholder="Gõ chữ để chat, /lệnh để chạy lệnh, !lệnh để điều khiển bot" autocomplete="off" />
-            <button class="btn primary" type="submit">Gửi</button>
-          </form>
-        </section>
+      <div class="v3-main">
+        <header class="v3-top"><div><h1 id="v3-t">Trang chủ</h1><p id="v3-s">Tổng quan và điều khiển</p></div><div class="v3-topr" id="v3-topr"></div></header>
+        <div class="v3-page" id="v3-home">
+          <section class="v3-card">
+            <h2>Chức năng <small id="v3-who"></small></h2>
+            <p class="v3-hint">Chuột trái: bật/tắt · Chuột phải: cài đặt</p>
+            <div id="side-empty" class="muted">Chọn một acc hoặc group.</div>
+            <div id="side-buttons" class="side-buttons hidden">
+              <button class="fn" id="fn-autoeat" data-ic="🍖" data-off="TẮT" data-on="BẬT"><span class="v3-w"><b>Auto eat</b><small>Tự ăn khi đói</small></span></button>
+              <button class="fn" id="fn-autodig" data-ic="⛏️" data-off="TẮT" data-on="BẬT"><span class="v3-w"><b>Auto Mine</b><small>Đào block trước mặt</small></span></button>
+            </div>
+          </section>
+          <section id="console-panel" class="console-panel">
+            <div class="v3-ctitle">Console</div>
+            <div class="console-head"><span class="muted">Console của:</span><strong id="console-target">chưa chọn acc</strong><span id="console-members" class="chips"></span></div>
+            <div id="logs" class="logs"></div>
+            <form id="cmd-form" class="cmd-form">
+              <input id="cmd-input" placeholder="Gõ chữ để chat, /lệnh để chạy lệnh" autocomplete="off" />
+              <button class="btn primary" type="submit">Gửi</button>
+            </form>
+          </section>
+          <section class="v3-card inv-card"><h2>Inventory</h2><p class="v3-hint">Trái / phải / Shift+trái như trong game · Q: vứt (Ctrl+Q: cả chồng) · 1–9: đổi với hotbar · Chuột giữa ô hotbar: cầm</p><div id="inv"></div></section>
+          <details id="journal" class="v3-card journal"><summary><b>Nhật ký</b><span class="muted" id="journal-sum"></span><button type="button" class="btn ghost small-btn" id="journal-clear">Xóa</button></summary><div class="logs" id="journal-list"></div></details>
+        </div>
+        <div class="v3-page hidden" id="v3-set"><section class="v3-card"><div class="v3-tabs" id="v3-stabs" role="tablist"></div><div id="v3-sbody"></div></section></div>
       </div>
     </div>
   </section>
@@ -85,23 +83,17 @@
       </div>
       <label>Tên bot<input name="username" required /></label>
       <label>Mật khẩu game <span class="muted">(để trống khi sửa nếu giữ nguyên)</span><input name="password" type="password" /></label>
-      <label>Kiểu đăng nhập <span class="muted">(Register rồi login hoặc chỉ login)</span>
-        <select name="authmode">
-          <option value="auto">Tự nhận theo server (mặc định)</option>
-          <option value="register">Register rồi login</option>
-          <option value="login">Chỉ login</option>
-        </select>
-      </label>
       <label>Login Type <span class="muted">(Zow: tự chọn máy chủ Skyblock bằng la bàn)</span>
         <select name="loginType">
           <option value="default">Default</option>
           <option value="zow">Zow</option>
         </select>
       </label>
-      <label>Phiên bản <span class="muted">(để trống = tự dò)</span><input name="version" placeholder="1.21.4" /></label>
+      <label>Phiên bản <span class="muted">(để trống = tự dò)</span><input name="version" placeholder="1.20.4 – 1.21.6" /></label>
       <label>Proxy HTTP <span class="muted">(host:port:user:pass, để trống nếu không dùng)</span><input name="proxy" placeholder="1.2.3.4:8080:user:pass" /></label>
       <div id="acc-msg" class="msg"></div>
       <div class="modal-actions">
+        <button type="button" id="acc-delete" class="btn ghost danger hidden">Xóa acc</button>
         <button type="button" id="acc-check-proxy" class="btn ghost">Dò proxy</button>
         <button type="button" id="acc-cancel" class="btn ghost">Hủy</button>
         <button type="submit" class="btn primary">Lưu</button>
@@ -144,33 +136,34 @@
     </div>
   </div>
 
-  <!-- Hướng dẫn -->
-  <div id="help-modal" class="modal hidden">
-    <div class="modal-card help-card">
-      <h3>Hướng dẫn</h3>
-      <p class="hint">Chọn một acc trước để bật/tắt chức năng hoặc gửi lệnh qua Console.</p>
-      <div class="help-item"><h4>Auto eat</h4>
-        <p>Bấm để bật/tắt. Mặc định TẮT. Chỉ ăn từ ô tay trái (offhand) khi độ no dưới 18/20.</p></div>
-      <div class="help-item"><h4>Console</h4>
-        <p>Mở hoặc đóng khung log của acc đang chọn. Có thể gõ chat, /lệnh hoặc !lệnh trực tiếp.</p></div>
-      <div class="help-item"><h4>Acc và proxy HTTP</h4>
-        <p>Thêm hoặc sửa acc. Proxy HTTP không bắt buộc, dạng <b>ip:port:user:pass</b>.</p>
-        <ul>
-          <li>Bấm <b>Dò proxy</b> để kiểm tra proxy có vào được server không.</li>
-          <li>Khi bấm Chạy, app tự dò proxy trước.</li>
-        </ul></div>
-      <div class="help-item"><h4>Cài đặt giao diện</h4>
-        <p>Tùy chỉnh màu sắc, chủ đề, ảnh nền, Liquid (trong suốt) và hiệu ứng động.</p></div>
-      <div class="modal-actions">
-        <button type="button" data-close="help-modal" class="btn primary">Đóng</button>
-      </div>
-    </div>
+  <!-- Cài đặt Auto Mine -->
+  <div id="dig-modal" class="modal hidden">
+    <form class="modal-card v3-mc" id="dig-form">
+      <h3 data-ic="⛏️" data-sub="Đào liên tục và gửi kho cho leader">Auto Mine </h3>
+      <label>Hướng đào<button type="button" class="btn ghost" data-k="dir"></button></label>
+      <label>Góc nhìn<button type="button" class="btn ghost" data-k="look"></button></label>
+      <label>Lệnh về chỗ đào<input name="home" placeholder="/home" /></label>
+      <label>Tên leader<input name="leader" placeholder="để trống nếu không gửi" /></label>
+      <label class="check"><input type="checkbox" name="auto" /> Tự /kho send cho leader</label>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-x>Hủy</button><button class="btn primary">Lưu</button></div>
+    </form>
   </div>
 
+  <!-- Auto Code -->
+  <div id="code-modal" class="modal hidden">
+    <form class="modal-card v3-mc" id="code-form">
+      <h3 data-ic="⚡" data-sub="Lệnh gửi tới các acc được chọn">Auto Code </h3>
+      <div id="code-list"></div>
+      <button type="button" class="btn ghost small-btn" id="code-add">+ Add code</button>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-x>Hủy</button><button class="btn primary">Lưu</button></div>
+    </form>
+  </div>
+
+  <script src="theme.js"></script>
+  <script src="effects.js"></script>
+  <script src="settings.js"></script>
+  <script src="icons.js"></script>
+  <script src="inventory.js"></script>
   <script src="app.js"></script>
-  <script src="ui.js"></script>
-  <script src="addons/auto-mine-widget.js"></script>
-  <script src="addons/console-journal.js"></script>
-  <script src="addons/account-batch-controls.js"></script>
 </body>
 </html>
