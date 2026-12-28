@@ -5,7 +5,8 @@
   const DIR_LABEL = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: Math.PI / 4, down: -Math.PI / 4, level: 0 };
   const LOOK_LABEL = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
-  const DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false };
+  const DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
+  const REACHES = [4.5, 5, 5.5, 6]; // above 4.5 only as far as the server really accepts
 
     const PICKS = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'].map((m) => m + '_pickaxe');
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -87,15 +88,15 @@
         if (!best) { log('Auto Mine: không có cúp trong túi.'); return set(false); }
         await bot.equip(best, 'hand');
       }
-      // Block under the crosshair, vanilla reach. Not bot.blockAtCursor(): it returns null
+      // Block under the crosshair, within reach. Not bot.blockAtCursor(): it returns null
       // when pitch or yaw is exactly 0 (level look / north) and casts from the top of the head.
-      function crosshair(skip) {
+      function crosshair(skip, reach) {
         const { position, yaw, pitch, eyeHeight } = bot.entity;
         const c = Math.cos(pitch);
         const dir = position.offset(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c).minus(position);
         const origin = position.offset(0, eyeHeight || 1.62, 0);
-        if (!skip || !skip.size) return bot.world.raycast(origin, dir, 4.5);
-        return bot.world.raycast(origin, dir, 4.5, (blk, iter) => {
+        if (!skip || !skip.size) return bot.world.raycast(origin, dir, reach);
+        return bot.world.raycast(origin, dir, reach, (blk, iter) => {
           if (skip.has(blk.position.x + ',' + blk.position.y + ',' + blk.position.z)) return false;
           const hit = iter.intersect(blk.shapes, blk.position);
           if (!hit) return false;
@@ -134,10 +135,18 @@
           let tick = 0, lastSwing = -99, idle = 0, working = false;
           let lastN = 0, blindN = 0;
           const gone = new Map(); // just broken: not targeted again until the server answers (bounded, never permanent)
+          // blocks beyond 4.5: the server may refuse them, so each one must turn to air; 3 misses in a row = back to 4.5
+          const farWait = new Map();
+          let farFails = 0, farOff = false;
+          const watchFar = (p) => { const k = p.x + ',' + p.y + ',' + p.z; if (!farWait.has(k)) farWait.set(k, tick + hold() + 20); }; // keep the first deadline
           const key = (p) => p.x + ',' + p.y + ',' + p.z;
           const swing = () => { lastSwing = tick; b.swingArm(); };
           const hold = () => Math.max(4, Math.ceil(((b.player && b.player.ping) || 0) / 50) * 2 + 2);
-          const onUpdate = (_o, n) => { if (n && !isAir(n)) gone.delete(key(n.position)); }; // block (re)appeared: dig it right away
+          const onUpdate = (_o, n) => {
+            if (!n) return;
+            if (!isAir(n)) gone.delete(key(n.position)); // block (re)appeared: dig it right away
+            else if (farWait.delete(key(n.position))) farFails = 0;
+          };
           await new Promise((resolve) => {
             const done = () => { b.removeListener('physicsTick', onTick); b.removeListener('blockUpdate', onUpdate); b.removeListener('end', done); resolve(); };
             const onTick = async () => {
@@ -150,8 +159,15 @@
                 const yaw = DIRS[cfg.dir], pitch = LOOKS[cfg.look];
                 if (Math.abs(b.entity.yaw - yaw) > 0.01 || Math.abs(b.entity.pitch - pitch) > 0.01) await b.look(yaw, pitch, true);
                 if (!alive(id)) return;
-                const target = crosshair(gone);
+                for (const [k, exp] of farWait) {
+                  if (exp > T) continue;
+                  farWait.delete(k);
+                  gone.set(k, T + 100);
+                  if (!farOff && ++farFails >= 3) { farOff = true; note('server không nhận block xa -> về tầm 4.5'); }
+                }
+                const target = crosshair(gone, farOff ? 4.5 : cfg.reach);
                 const eye = b.entity.position.offset(0, b.entity.eyeHeight || 1.62, 0);
+                const isFar = !!(target && target.intersect && target.intersect.distanceTo(eye) > 4.5);
                 idle = target ? 0 : idle + 1;
                 // nothing under the crosshair for 2 s: say what the bot actually sees ahead
                 if (idle === 40) {
@@ -162,13 +178,14 @@
                 if (cur) {
                   if (cur.blind) { if (target) cur = null; }                                   // a real block showed up: dig that one
                   else if (isAir(b.blockAt(cur.pos))) { cur = null; }                           // gone (server echo / insta-break)
-                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > 5.4) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
+                  else if (cur.pos.offset(0.5, 0.5, 0.5).distanceTo(eye) > cfg.reach + 0.9) { pkt(1, cur.pos, cur.face); cur = null; } // pushed out of reach
                 }
                 let stopped = false;
                 if (cur && T - cur.t0 >= cur.n && Date.now() - cur.at >= cur.n * 50 - 20) {
                   pkt(2, cur.pos, cur.face);
                   gone.set(key(cur.pos), T + hold());
                   if (!cur.blind) lastN = cur.n;
+                  if (cur.far) watchFar(cur.pos);
                   cur = null; stopped = true;
                 }
                 if (!cur && !stopped) {
@@ -181,8 +198,8 @@
                   pkt(0, t.position, t.face);
                   swing();
                   if (blind) cur = { pos: t.position, face: t.face, t0: T, at: Date.now(), n: Math.max(3, lastN) + (blindN++ % 4), blind: true };
-                  else if (raw > 0) cur = { pos: t.position, face: t.face, t0: T, at: Date.now(), n: Math.max(1, Math.ceil(raw / 50)) };
-                  else gone.set(key(t.position), T + hold()); // instant break: the server finishes it on START
+                  else if (raw > 0) cur = { pos: t.position, face: t.face, t0: T, at: Date.now(), n: Math.max(1, Math.ceil(raw / 50)), far: isFar };
+                  else { gone.set(key(t.position), T + hold()); if (isFar) watchFar(t.position); } // instant break: the server finishes it on START
                 }
                 if (T - lastSwing >= (cur ? 4 : 10)) swing();
               } catch (e) { note('lỗi đào: ' + e.message); cur = null; }
@@ -199,7 +216,7 @@
       function set(v) {
         if (v && busy && busy()) { log('Auto Mine: hãy tắt Automine trước.'); return report(); }
         halt(); on = v;
-        log('Auto Mine: ' + (on ? 'BẬT (' + DIR_LABEL[cfg.dir] + ', ' + LOOK_LABEL[cfg.look] + ')' : 'TẮT'));
+        log('Auto Mine: ' + (on ? 'BẬT (' + DIR_LABEL[cfg.dir] + ', ' + LOOK_LABEL[cfg.look] + ', tầm ' + cfg.reach + ')' : 'TẮT'));
         if (on && bot && bot.entity) loop(run);
         report();
       }
@@ -218,6 +235,7 @@
           try { o = JSON.parse(rest); } catch (_) { return log('Cú pháp: !autodig on|off'); }
           if (DIRS[o.dir] !== undefined) cfg.dir = o.dir;
           if (LOOKS[o.look] !== undefined) cfg.look = o.look;
+          if (REACHES.includes(o.reach)) cfg.reach = o.reach;
           if (/^\/\S/.test(o.home || '')) cfg.home = String(o.home).slice(0, 60);
           if (typeof o.on === 'boolean') set(o.on);
         }

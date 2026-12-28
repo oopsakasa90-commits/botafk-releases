@@ -106,7 +106,8 @@
   // ---------- functions (one click drives every acc of the selection) ----------
   const DIRS = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
-  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false };
+  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
+  const REACHES = [4.5, 5, 5.5, 6];
   const digStore = load('sa.autodig', {});
   const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id]);
   const eatOn = (a) => !!(a.features && a.features.autoeat);
@@ -128,7 +129,7 @@
 
   let draft = null;
   const digForm = $('#dig-form');
-  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; };
+  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; digForm.querySelector('[data-k="reach"]').textContent = draft.reach + ' block'; };
   $('#fn-autodig').oncontextmenu = (e) => {
     e.preventDefault();
     if (!targets().length) return;
@@ -138,7 +139,7 @@
   };
   digForm.addEventListener('click', (e) => {
     const k = e.target.dataset.k;
-    if (k) { const keys = Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
+    if (k) { const keys = k === 'reach' ? REACHES : Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
   });
   digForm.onsubmit = (e) => {
     e.preventDefault();

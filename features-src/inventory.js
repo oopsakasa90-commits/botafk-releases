@@ -5,6 +5,7 @@ const { segments, unnbt } = require('./text');
 function createInventory({ getBot, send, log }) {
   let watched = false, timer = null, last = '', queue = Promise.resolve();
 
+  const CHEST = /^(chest|trapped_chest|ender_chest|barrel)$|shulker_box$/;
   const comp = (item, type) => { const c = (item.components || []).find((x) => x.type === type); return c ? c.data : undefined; };
   function describe(bot, item) {
     if (!item) return null;
@@ -50,10 +51,21 @@ function createInventory({ getBot, send, log }) {
     } catch (e) { log('Inventory lỗi: ' + e.message); }
   }
 
+  async function openChest(bot) {
+    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
+    const far = (p) => p.offset(0.5, 0.5, 0.5).distanceTo(eye);
+    const near = bot.findBlocks({ matching: (b) => CHEST.test(b.name), maxDistance: 7, count: 256 })
+      .filter((p) => far(p) <= 5).sort((a, b) => far(a) - far(b))[0];
+    if (!near) return log('Không có rương nào trong tầm');
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    await bot.activateBlock(bot.blockAt(near));
+  }
+
   async function act(o) {
     const bot = getBot();
     if (!bot || !bot.entity) return;
     const w = bot.currentWindow, win = w || bot.inventory, hotbarAt = w ? w.inventoryStart + 27 : 36;
+    if (o.a === 'open') return openChest(bot);
     if (o.a === 'close') { if (w) bot.closeWindow(w); return; }
     if (!Number.isInteger(o.slot) || o.slot < 0 || o.slot >= win.slots.length) return;
     if (o.a === 'click') await bot.clickWindow(o.slot, o.button | 0, o.mode | 0);
