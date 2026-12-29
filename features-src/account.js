@@ -226,7 +226,6 @@ function command(line) {
     if (on !== undefined) { want.autodig = on; clearTimeout(resumeTimer); ignoreMoveUntil = Date.now() + 15000; }
     return autodig.command(line);
   }
-  if (cmd === '!blocks') return autodig.blocks();
   if (cmd === '!autosend') return autosend.command(line);
   if (cmd === '!inv') { try { inventory.command(JSON.parse(arg)); } catch (e) { log('Inventory lỗi: ' + e.message); } return; }
   if (cmd === '!autoeat') { autoeat = rest[0] === 'on' ? true : rest[0] === 'off' ? false : !autoeat; log('Tự ăn (autoeat): ' + (autoeat ? 'BẬT' : 'TẮT')); return pushStatus(); }

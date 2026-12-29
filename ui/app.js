@@ -108,8 +108,7 @@
   // ---------- functions (one click drives every acc of the selection) ----------
   const DIRS = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
-  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5, mode: 'area', side: false, left: 2, right: 2, layers: 5, white: [] };
-  const MODES = { area: 'Vùng trước mặt', aim: 'Tâm ngắm (bản cũ)' };
+  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
   const REACHES = [4.5, 5, 5.5, 6];
   const digStore = load('sa.autodig', {});
   const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id]);
@@ -132,45 +131,23 @@
 
   let draft = null;
   const digForm = $('#dig-form');
-  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; digForm.querySelector('[data-k="reach"]').textContent = draft.reach + ' block';
-    digForm.querySelector('[data-k="mode"]').textContent = MODES[draft.mode];
-    digForm.querySelector('.area-only').classList.toggle('hidden', draft.mode !== 'area');
-    digForm.querySelector('.aim-only').classList.toggle('hidden', draft.mode !== 'aim'); };
-  // whitelist: blocks seen around the bots of the selection, plus what is already ticked
-  const seen = new Set();
-  function paintWhite() {
-    const box = $('#white-list'); box.textContent = '';
-    const names = [...new Set([...seen, ...draft.white])].sort();
-    if (!names.length) box.append(el('small', 'muted', 'Chạy acc rồi bấm Quét lại.'));
-    for (const n of names) {
-      const row = el('label', 'check'), c = el('input'); c.type = 'checkbox'; c.checked = draft.white.includes(n);
-      c.onchange = () => { draft.white = c.checked ? draft.white.concat(n) : draft.white.filter((x) => x !== n); paintWhite(); };
-      row.append(c, n); box.append(row);
-    }
-    $('#white-sum').textContent = draft.white.length ? `(${draft.white.length} loại)` : '(trống = đào mọi block)';
-  }
-  const scan = () => targets().forEach((a) => { if (a.running) api.sendCommand(a.id, '!blocks'); });
-  $('#white-scan').onclick = () => { seen.clear(); paintWhite(); scan(); };
-  $('#white-clear').onclick = () => { draft.white = []; paintWhite(); };
+  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; digForm.querySelector('[data-k="reach"]').textContent = draft.reach + ' block'; };
   $('#fn-autodig').oncontextmenu = (e) => {
     e.preventDefault();
     if (!targets().length) return;
     draft = digCfg(targets()[0].id);
-    digForm.home.value = draft.home; digForm.leader.value = draft.leader; digForm.auto.checked = draft.auto;
-    for (const k of ['layers', 'left', 'right']) digForm.elements[k].value = draft[k];
-    digForm.side.checked = draft.side; paint(); seen.clear(); paintWhite(); scan();
+    digForm.home.value = draft.home; digForm.leader.value = draft.leader; digForm.auto.checked = draft.auto; paint();
     $('#dig-modal').classList.remove('hidden');
   };
   digForm.addEventListener('click', (e) => {
     const k = e.target.dataset.k;
-    if (k) { const keys = k === 'reach' ? REACHES : Object.keys(k === 'dir' ? DIRS : k === 'mode' ? MODES : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
+    if (k) { const keys = k === 'reach' ? REACHES : Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
   });
   digForm.onsubmit = (e) => {
     e.preventDefault();
     let home = digForm.home.value.trim() || '/home';
     if (home[0] !== '/') home = '/' + home;
-    Object.assign(draft, { home, leader: digForm.leader.value.trim(), auto: digForm.auto.checked, side: digForm.side.checked });
-    for (const [k, lo, hi] of [['layers', 1, 5], ['left', 0, 5], ['right', 0, 5]]) draft[k] = Math.min(hi, Math.max(lo, parseInt(digForm.elements[k].value, 10) || 0));
+    Object.assign(draft, { home, leader: digForm.leader.value.trim(), auto: digForm.auto.checked });
     for (const a of targets()) {
       digStore[a.id] = Object.assign({}, draft); store('sa.autodig', digStore);
       if (a.running) { pushSend(a.id); if (digOn.get(a.id)) pushDig(a.id, true); }
@@ -366,7 +343,6 @@
   api.onEvent((e) => {
     if (e.type === 'log' && e.id) addLog(e.id, e.text, /lỗi|sai mật khẩu|bị kick|!!!/i.test(e.text) ? 'err' : /đã vào server|đã xuất hiện/i.test(e.text) ? 'ok' : '');
     else if (e.type === 'fx' && e.kind === 'autodig') { digOn.set(e.id, e.on); renderFns(); }
-    else if (e.type === 'fx' && e.kind === 'blocks') { if (draft && targets().some((a) => a.id === e.id)) { e.list.forEach((n) => seen.add(n)); paintWhite(); } }
     else if (e.type === 'fx' && e.kind === 'inv') window.Inventory.update(e.id, e.data);
     else if (e.type === 'fx' && e.kind === 'ready') { window.Inventory.rewatch(e.id); if (digCfg(e.id).auto) pushSend(e.id); }
     else if (e.type === 'journal') { journal.push(e.entry); if (journal.length > 500) journal.shift(); renderJournal(); }
