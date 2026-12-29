@@ -11,6 +11,8 @@ const nameOf = (i) => norm(i.customName || ((i.components || []).find((c) => c.t
 const isSkyblock = (i) => /chế độ/.test(nameOf(i)) && /skyblock/.test(nameOf(i));
 const isSkyfree = (i) => /skyfree(?!\s*\d)/.test(nameOf(i)); // not SKYFREE2
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a click the server never confirms must not hang the whole sequence
+const within = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('server không phản hồi thao tác'); })]);
 
 async function until(test, ms, alive) {
   for (const end = Date.now() + ms; Date.now() < end && alive(); await sleep(250)) {
@@ -37,7 +39,7 @@ function createZowLogin({ log }) {
       async function openMenu() {
         for (let n = 0; n < 3 && alive(); n++) {
           if (!compass()) return null;
-          await bot.equip(compass(), 'hand');
+          await within(bot.equip(compass(), 'hand'), 5000);
           await sleep(500);
           bot.activateItem();
           const item = await until(() => inGui(isSkyblock), 5000, alive);
@@ -51,21 +53,21 @@ function createZowLogin({ log }) {
         const sky = await openMenu();
         if (!sky) { log('Zow: không thấy mục "[Chế Độ] → SKYBLOCK".'); return false; }
         await sleep(400);
-        await bot.clickWindow(sky.slot, 0, 0);
+        await within(bot.clickWindow(sky.slot, 0, 0), 5000);
         // next GUI is either a new window or the same one refilled
         const free = await until(() => inGui(isSkyfree), 8000, alive);
         if (!free) { log('Zow: không thấy mục SKYFREE.'); return false; }
         await sleep(400);
         packAt = 0;
-        await bot.clickWindow(free.slot, 0, 0);
+        await within(bot.clickWindow(free.slot, 0, 0), 5000);
         log('Zow: đã chọn SKYFREE.');
         return true;
       }
       async function run() {
-        // the compass only shows up once /login is accepted
-        if (!await until(compass, 60000, alive)) return log('Zow: không thấy la bàn sau 60 giây.');
+        // the compass only shows up once /login is accepted: wait for it as long as it takes
+        while (alive() && !compass()) if (!await until(compass, 60000, alive) && alive()) log('Zow: vẫn chưa thấy la bàn, tiếp tục đợi.');
         await sleep(1000);
-        for (let n = 1; n <= 10 && alive(); n++) {
+        for (let n = 1; alive(); n++) {
           let clicked = false;
           try { clicked = await pick(); } catch (e) { log('Zow lỗi: ' + e.message); }
           // success = the next server sends its resource pack within 4.5 s, or the compass is gone
@@ -73,8 +75,7 @@ function createZowLogin({ log }) {
           if (!alive()) return;
           if (!compass()) break;
           log('Zow: chưa vào được server, làm lại (lần ' + (n + 1) + ')');
-          await sleep(1500);
-          if (n === 10) return log('Zow: thử 10 lần không được.');
+          await sleep(n < 10 ? 1500 : 10000); // slow down after many tries so the server does not kick for spam
         }
         await sleep(8000); // server transfer
         if (alive() && done) done();

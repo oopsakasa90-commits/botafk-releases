@@ -911,5 +911,5 @@ html:not(#x) .modal { background: rgba(0,0,0,.18) !important; -webkit-backdrop-f
 .v3-acc .fold{margin-left:auto;padding:0 4px;color:var(--muted)}.v3-acc .fold+.x{margin-left:4px}
 #dig-modal .modal-card{max-height:92vh;overflow:auto}
 /* off-screen rows and blocks are not laid out or painted */
-#logs>div,#journal-list>div{content-visibility:auto;contain-intrinsic-size:auto 18px}
+#journal-list>div{content-visibility:auto;contain-intrinsic-size:auto 18px}
 .inv-acc{content-visibility:auto;contain-intrinsic-size:auto 300px}
