@@ -60,20 +60,28 @@ function watchMoves(b) {
 }
 
 // ---------- auto eat (off hand) ----------
+let eatNote = '';
+const sayEat = (m) => { if (m !== eatNote) { eatNote = m; if (m) log('[autoeat] ' + m); } };
+const within = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('server không phản hồi thao tác'); })]);
 const eatTimer = setInterval(async () => {
   if (!autoeat || eating || !isReady() || !(bot.food < 18)) return;
   const b = bot, food = (i) => i && b.registry.foodsByName && b.registry.foodsByName[i.name];
   const off = b.inventory.slots[45], item = food(off) ? off : b.inventory.items().find(food);
-  if (!item) return;
+  if (!item) return sayEat('đói ' + b.food + '/20 nhưng không có thức ăn trong túi');
   eating = true;
   try {
-    if (item !== off) await b.equip(item, 'off-hand');
+    if (item !== off) {
+      if (b.currentWindow) b.closeWindow(b.currentWindow);
+      await within(b.equip(item, 'off-hand'), 5000);
+    }
+    const before = b.food;
     b.activateItem(true);
-    await sleep(2000);
+    for (let i = 0; i < 16 && b.food <= before; i++) await sleep(250); // eating takes 1.6 s plus ping
     b.deactivateItem();
-    log('[autoeat] Đã ăn ' + item.name + ' (đói còn ' + b.food + '/20)');
-  } catch (e) { log('[autoeat] Không ăn được: ' + e.message); }
-  eating = false;
+    if (b.food > before) { eatNote = ''; log('[autoeat] Đã ăn ' + item.name + ' (đói còn ' + b.food + '/20)'); }
+    else { sayEat('đã thử ăn ' + item.name + ' nhưng độ đói không tăng'); await sleep(5000); }
+  } catch (e) { sayEat('không ăn được: ' + e.message); await sleep(5000); }
+  finally { eating = false; }
 }, 1000);
 
 // ---------- login / verify ----------
@@ -168,7 +176,11 @@ function start() {
   autosend.attach(b);
   inventory.attach(b);
   watchMoves(b);
-  if (cfg.loginType === 'zow') zow.attach(b, () => { autosend.join(b); settled(); });
+  if (cfg.loginType === 'zow') zow.attach(b, () => {
+    autosend.join(b); settled();
+    // switched on while still in the lobby: it went /home there, so start it again on the real server
+    if (want.autodig) { if (autodig.isOn()) autodig.command('!autodig off'); resume(RESUME_MS); }
+  });
   b.once('login', () => log('Đã vào server!'));
   b.once('spawn', () => {
     log('Bot đã xuất hiện trong thế giới.');
@@ -228,7 +240,7 @@ function command(line) {
   }
   if (cmd === '!autosend') return autosend.command(line);
   if (cmd === '!inv') { try { inventory.command(JSON.parse(arg)); } catch (e) { log('Inventory lỗi: ' + e.message); } return; }
-  if (cmd === '!autoeat') { autoeat = rest[0] === 'on' ? true : rest[0] === 'off' ? false : !autoeat; log('Tự ăn (autoeat): ' + (autoeat ? 'BẬT' : 'TẮT')); return pushStatus(); }
+  if (cmd === '!autoeat') { autoeat = rest[0] === 'on' ? true : rest[0] === 'off' ? false : !autoeat; eatNote = ''; log('Tự ăn (autoeat): ' + (autoeat ? 'BẬT' + (bot && bot.food != null ? ' (đói ' + bot.food + '/20, ăn khi dưới 18)' : '') : 'TẮT')); return pushStatus(); }
   if (cmd === '!exit' || cmd === '!thoat') { log('Dừng acc này...'); return stop(); }
   if (cmd.startsWith('!')) return log('Lệnh: !autodig on|off | !autoeat [on|off] | !thoat');
   if (!bot || !bot.entity) return log('Bot chưa vào server, chưa gửi được. Thử lại sau vài giây.');

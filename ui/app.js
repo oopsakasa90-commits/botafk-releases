@@ -111,7 +111,9 @@
   const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
   const REACHES = [4.5, 5, 5.5, 6];
   const digStore = load('sa.autodig', {});
-  const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id]);
+  // an acc never configured takes its group's settings, not the defaults (it would face the wrong way)
+  const groupDig = (id) => { const g = groups.find((x) => x.members.includes(id)), m = g && g.members.find((x) => digStore[x]); return m && digStore[m]; };
+  const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id] || groupDig(id));
   const eatOn = (a) => !!(a.features && a.features.autoeat);
   const all = (test) => { const l = targets(); return l.length > 0 && l.every(test); };
 

@@ -86,7 +86,10 @@
         const best = bot.inventory.items().filter((i) => score(i) >= 0).sort((a, b) => score(b) - score(a))[0];
         if (score(bot.heldItem) >= 0 && (!best || score(bot.heldItem) >= score(best))) return;
         if (!best) { log('Auto Mine: không có cúp trong túi.'); return set(false); }
-        await bot.equip(best, 'hand');
+        // an open menu swallows inventory clicks; a lost confirmation must not freeze the dig loop
+        if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+        await Promise.race([bot.equip(best, 'hand'), sleep(5000).then(() => { throw new Error('không cầm được cúp (server không phản hồi)'); })]);
+        log('Auto Mine: cầm ' + best.name);
       }
       // Block under the crosshair, within reach. Not bot.blockAtCursor(): it returns null
       // when pitch or yaw is exactly 0 (level look / north) and casts from the top of the head.
@@ -127,11 +130,14 @@
         fixDigTime(bot);
         const b = bot;
         let cur = null;
+        // after a server transfer the server can hold another hotbar slot than the client thinks
+        const resync = () => { try { b._client.write('held_item_slot', { slotId: b.quickBarSlot || 0 }); } catch (_) {} };
         const pkt = (status, pos, face) => { const seq = status === 1 ? 0 : b._nextSequence(); b._client.write('block_dig', { status, location: pos, face, sequence: seq }); return seq; };
         try {
           b.chat(cfg.home);
           await sleep(3000); // wait for the teleport
           if (!alive(id)) return;
+          resync();
           let tick = 0, lastSwing = -99, idle = 0, working = false;
           let lastN = 0, blindN = 0;
           const gone = new Map(); // just broken: not targeted again until the server answers (bounded, never permanent)
@@ -148,7 +154,7 @@
             else if (farWait.delete(key(n.position))) farFails = 0;
           };
           await new Promise((resolve) => {
-            const done = () => { b.removeListener('physicsTick', onTick); b.removeListener('blockUpdate', onUpdate); b.removeListener('end', done); resolve(); };
+            const done = () => { b.removeListener('physicsTick', onTick); b.removeListener('blockUpdate', onUpdate); b.removeListener('respawn', resync); b.removeListener('end', done); resolve(); };
             const onTick = async () => {
               const T = ++tick;
               if (!alive(id)) return done();
@@ -207,6 +213,7 @@
             };
             b.on('physicsTick', onTick);
             b.on('blockUpdate', onUpdate);
+            b.on('respawn', resync);
             b.once('end', done);
           });
         } catch (e) { log('Auto Mine lỗi: ' + e.message); }
