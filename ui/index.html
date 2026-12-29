@@ -141,7 +141,13 @@
     <form class="modal-card v3-mc" id="dig-form">
       <h3 data-ic="⛏️" data-sub="Đào liên tục và gửi kho cho leader">Auto Mine </h3>
       <label>Hướng đào<button type="button" class="btn ghost" data-k="dir"></button></label>
-      <label>Góc nhìn<button type="button" class="btn ghost" data-k="look"></button></label>
+      <label>Kiểu đào<button type="button" class="btn ghost" data-k="mode"></button></label>
+      <label class="aim-only">Góc nhìn<button type="button" class="btn ghost" data-k="look"></button></label>
+      <div class="area-only">
+        <div class="row"><label class="grow">Số tầng (từ hông)<input name="layers" type="number" min="1" max="5" /></label><label class="grow">Block trái<input name="left" type="number" min="0" max="5" /></label><label class="grow">Block phải<input name="right" type="number" min="0" max="5" /></label></div>
+        <label class="check"><input type="checkbox" name="side" /> Đào ngang trái / phải</label>
+        <details id="white"><summary>White list block <span class="muted" id="white-sum"></span></summary><div id="white-list" class="white-list"></div><button type="button" class="btn ghost small-btn" id="white-scan">Quét lại</button> <button type="button" class="btn ghost small-btn" id="white-clear">Bỏ chọn hết</button></details>
+      </div>
       <label>Tầm đào<button type="button" class="btn ghost" data-k="reach"></button></label>
       <label>Lệnh về chỗ đào<input name="home" placeholder="/home" /></label>
       <label>Tên leader<input name="leader" placeholder="để trống nếu không gửi" /></label>

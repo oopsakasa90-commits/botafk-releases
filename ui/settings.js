@@ -12,6 +12,7 @@
   function applyS() {
     H.classList.toggle('v3-aurora-off', !S.aurora); H.classList.toggle('v3-part-off', !S.part); H.classList.toggle('v3-glow-off', !S.glow);
     H.style.setProperty('--spd', S.spd);
+    $$('.v3-page,.v3-accs').forEach(function (n) { n.style.zoom = S.fs / 14; });
     var ph = document.getElementById('v3-photo');
     if (ph) { if (S.img) { ph.style.backgroundImage = 'url("' + S.img + '")'; ph.style.opacity = (S.imgDim / 100).toFixed(2); ph.hidden = false; } else { ph.style.backgroundImage = ''; ph.hidden = true; } }
     if (S.bgc) { H.style.setProperty('--bg', S.bgc); H.style.setProperty('--panel', S.panc || S.bgc); } else { H.style.removeProperty('--bg'); H.style.removeProperty('--panel'); } H.style.setProperty('--fs', S.fs + 'px'); H.style.setProperty('--r', S.r + 'px');
@@ -55,12 +56,13 @@
   }
 
   function setColor(id, v) { var i = $('#' + id); if (!i) return; var rb = $('#th-rainbow'); if (rb && rb.checked) { rb.checked = false; ev(rb, 'change'); } i.value = v; ev(i, 'input'); ev(i, 'change'); }
+  function needAnim(on) { var c = $('#fx-anim'); if (on && c && !c.checked) { c.checked = true; ev(c, 'change'); } } // aurora/particles only exist with animation on
   function buildSettings(N, setModal, themeModal) {
     var P = {};
     var fx = el('div', 'v3-pn');
     if (N.anim) fx.appendChild(N.anim);
-    fx.appendChild(sw('Nền aurora', 'Vệt sáng trôi chậm phía sau', S.aurora, function (v) { S.aurora = v ? 1 : 0; applyS(); }));
-    fx.appendChild(sw('Hạt nổi', 'Chấm sáng bay lơ lửng', S.part, function (v) { S.part = v ? 1 : 0; applyS(); }));
+    fx.appendChild(sw('Nền aurora', 'Vệt sáng trôi chậm phía sau', S.aurora, function (v) { S.aurora = v ? 1 : 0; applyS(); needAnim(v); }));
+    fx.appendChild(sw('Hạt nổi', 'Chấm sáng bay lơ lửng', S.part, function (v) { S.part = v ? 1 : 0; applyS(); needAnim(v); }));
     fx.appendChild(sw('Vệt sáng theo chuột', 'Quầng sáng đi theo con trỏ', S.glow, function (v) { S.glow = v ? 1 : 0; applyS(); }));
     fx.appendChild(rng('Tốc độ hiệu ứng', 0.4, 2, 0.1, S.spd, function (v) { S.spd = v; applyS(); }));
     P.fx = fx;

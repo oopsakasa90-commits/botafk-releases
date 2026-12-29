@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('botafk', {
   listJournal: invoke('journal:list'),
   clearJournal: invoke('journal:clear'),
 
+  // window look
+  setLiquid: invoke('fx:liquid'),
+
   // events
   onAccounts: on('accounts'),
   onEvent: on('event')

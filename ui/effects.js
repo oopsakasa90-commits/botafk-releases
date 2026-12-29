@@ -64,9 +64,10 @@
     }
   }
   function sendMain(obj) {
-    try {
-      console.log("@@FX@@" + JSON.stringify(obj));
-    } catch (_) {}
+    if (!window.botafk || !window.botafk.setLiquid) return;
+    window.botafk.setLiquid(obj.on).then(function (r) {
+      window.dispatchEvent(new CustomEvent("fx-liquid", { detail: r }));
+    });
   }
   function setLiquidClass(on, lite) {
     root.classList.toggle("liquid", on && !lite);

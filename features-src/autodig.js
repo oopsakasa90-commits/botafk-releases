@@ -5,7 +5,7 @@
   const DIR_LABEL = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: Math.PI / 4, down: -Math.PI / 4, level: 0 };
   const LOOK_LABEL = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
-  const DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
+  const DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5, mode: 'area', side: false, left: 2, right: 2, layers: 5, white: [] };
   const REACHES = [4.5, 5, 5.5, 6]; // above 4.5 only as far as the server really accepts
 
     const PICKS = ['netherite', 'diamond', 'iron', 'stone', 'golden', 'wooden'].map((m) => m + '_pickaxe');
@@ -104,6 +104,52 @@
           return true;
         });
       }
+      // Area mode: the strip in front of the bot, from hip height up (cfg.layers), optionally left/right.
+      // Returns the nearest visible block that is on the whitelist (empty list = any block).
+      const AHEAD = { east: [1, 0], west: [-1, 0], south: [0, 1], north: [0, -1] };
+      const eyePos = () => bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
+      function areaTarget(skip, reach) {
+        const [fx, fz] = AHEAD[cfg.dir], rx = -fz, rz = fx; // right-hand side of the facing direction
+        const feet = bot.entity.position.floored(), eye = eyePos(), white = new Set(cfg.white);
+        const left = cfg.side ? cfg.left : 0, right = cfg.side ? cfg.right : 0;
+        const list = [];
+        for (let d = 1; d <= Math.ceil(reach); d++) {
+          for (let s = -left; s <= right; s++) {
+            for (let h = 1; h <= cfg.layers; h++) {
+              const p = feet.offset(fx * d + rx * s, h, fz * d + rz * s);
+              const c = p.offset(0.5, 0.5, 0.5);
+              const near = Math.hypot(...['x', 'y', 'z'].map((k) => Math.max(p[k] - eye[k], 0, eye[k] - p[k] - 1)));
+              if (near > reach || (skip.size && skip.has(p.x + ',' + p.y + ',' + p.z))) continue;
+              list.push({ p, c, far: c.distanceTo(eye) });
+            }
+          }
+        }
+        list.sort((a, b) => a.far - b.far);
+        for (const { p, c } of list) {
+          const blk = bot.blockAt(p);
+          if (isAir(blk) || !blk.diggable || !blk.shapes.length || (white.size && !white.has(blk.name))) continue;
+          // only what the eye can really see: the ray to its centre must hit it first
+          const dir = c.minus(eye), hit = bot.world.raycast(eye, dir.scaled(1 / dir.norm()), dir.norm() + 0.5);
+          if (!hit || !hit.position.equals(blk.position) || hit.intersect.distanceTo(eye) > reach) continue;
+          blk.face = hit.face; blk.intersect = hit.intersect;
+          return blk;
+        }
+        return null;
+      }
+      const aimAt = (p) => {
+        const d = p.offset(0.5, 0.5, 0.5).minus(eyePos());
+        return bot.look(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z)), true);
+      };
+      // block names around the bot, for the whitelist panel
+      function blocks() {
+        if (!bot || !bot.entity) return;
+        const names = new Set(), feet = bot.entity.position.floored();
+        for (let x = -7; x <= 7; x++) for (let y = -1; y <= 6; y++) for (let z = -7; z <= 7; z++) {
+          const b = bot.blockAt(feet.offset(x, y, z));
+          if (!isAir(b) && b.diggable && b.shapes.length) names.add(b.name);
+        }
+        send({ type: 'fx', kind: 'blocks', list: [...names].sort() });
+      }
       let lastNote = '';
       const note = (m) => { if (m !== lastNote) { lastNote = m; log('Auto Mine: ' + m); } };
       const isAir = (b) => !b || /(^|_)air$/.test(b.name);
@@ -157,7 +203,8 @@
               try {
                 for (const [k, exp] of gone) if (exp <= T) gone.delete(k);
                 const yaw = DIRS[cfg.dir], pitch = LOOKS[cfg.look];
-                if (Math.abs(b.entity.yaw - yaw) > 0.01 || Math.abs(b.entity.pitch - pitch) > 0.01) await b.look(yaw, pitch, true);
+                const area = cfg.mode === 'area';
+                if (!area && (Math.abs(b.entity.yaw - yaw) > 0.01 || Math.abs(b.entity.pitch - pitch) > 0.01)) await b.look(yaw, pitch, true);
                 if (!alive(id)) return;
                 for (const [k, exp] of farWait) {
                   if (exp > T) continue;
@@ -165,12 +212,14 @@
                   gone.set(k, T + 100);
                   if (!farOff && ++farFails >= 3) { farOff = true; note('server không nhận block xa -> về tầm 4.5'); }
                 }
-                const target = crosshair(gone, farOff ? 4.5 : cfg.reach);
+                const within = farOff ? 4.5 : cfg.reach;
+                const target = area ? (cur ? null : areaTarget(gone, within)) : crosshair(gone, within);
                 const eye = b.entity.position.offset(0, b.entity.eyeHeight || 1.62, 0);
                 const isFar = !!(target && target.intersect && target.intersect.distanceTo(eye) > 4.5);
-                idle = target ? 0 : idle + 1;
+                idle = target || cur ? 0 : idle + 1;
                 // nothing under the crosshair for 2 s: say what the bot actually sees ahead
-                if (idle === 40) {
+                if (idle === 40 && area) note('không có block hợp lệ trong vùng đào');
+                if (idle === 40 && !area) {
                   const c = Math.cos(b.entity.pitch);
                   const names = [1, 2, 3, 4].map((k) => { const x = b.blockAt(eye.offset(-Math.sin(b.entity.yaw) * c * k, Math.sin(b.entity.pitch) * k, -Math.cos(b.entity.yaw) * c * k)); return x ? x.name : '?'; });
                   note('client thấy phía trước: ' + names.join(', ') + ' -> vẫn đào mù ô phía trước');
@@ -191,7 +240,9 @@
                 if (!cur && !stopped) {
                   await equip();
                   if (!alive(id)) return;
+                  if (area && !target) return;
                   const t = target || blindTarget(), blind = !target;
+                  if (area) { await aimAt(t.position); if (!alive(id)) return; }
                   if (blind && gone.has(key(t.position))) { if (T - lastSwing >= 10) swing(); return; } // just broke it: wait for the echo
                   let raw = 0;
                   if (!blind) { try { raw = rawDigTime(b, t); } catch (_) { raw = 150; } if (!Number.isFinite(raw)) raw = 150; }
@@ -216,12 +267,13 @@
       function set(v) {
         if (v && busy && busy()) { log('Auto Mine: hãy tắt Automine trước.'); return report(); }
         halt(); on = v;
-        log('Auto Mine: ' + (on ? 'BẬT (' + DIR_LABEL[cfg.dir] + ', ' + LOOK_LABEL[cfg.look] + ', tầm ' + cfg.reach + ')' : 'TẮT'));
+        log('Auto Mine: ' + (on ? 'BẬT (' + DIR_LABEL[cfg.dir] + ', ' + (cfg.mode === 'area' ? 'đào vùng ' + cfg.layers + ' tầng' + (cfg.side ? ', trái ' + cfg.left + ' phải ' + cfg.right : '') + (cfg.white.length ? ', lọc ' + cfg.white.length + ' loại' : '') : LOOK_LABEL[cfg.look]) + ', tầm ' + cfg.reach + ')' : 'TẮT'));
         if (on && bot && bot.entity) loop(run);
         report();
       }
       return {
         isOn: () => on,
+        blocks,
         attach(b) {
           bot = b;
           b.once('end', () => { if (bot === b) run++; });
@@ -236,6 +288,10 @@
           if (DIRS[o.dir] !== undefined) cfg.dir = o.dir;
           if (LOOKS[o.look] !== undefined) cfg.look = o.look;
           if (REACHES.includes(o.reach)) cfg.reach = o.reach;
+          if (o.mode === 'area' || o.mode === 'aim') cfg.mode = o.mode;
+          if (typeof o.side === 'boolean') cfg.side = o.side;
+          for (const [k, lo, hi] of [['left', 0, 5], ['right', 0, 5], ['layers', 1, 5]]) if (Number.isInteger(o[k])) cfg[k] = Math.min(hi, Math.max(lo, o[k]));
+          if (Array.isArray(o.white)) cfg.white = o.white.filter((n) => /^[a-z0-9_]{1,64}$/.test(n)).slice(0, 200);
           if (/^\/\S/.test(o.home || '')) cfg.home = String(o.home).slice(0, 60);
           if (typeof o.on === 'boolean') set(o.on);
         }

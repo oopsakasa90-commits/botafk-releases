@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const data = new Map(); // acc id -> snapshot from the runner
-  let shown = [], hover = null, host, tip;
+  let shown = [], hover = null, host, tip, paused = false;
   const dropping = new Set(); // acc ids in drop mode: a click throws the whole stack
   const send = (id, o) => window.botafk.sendCommand(id, '!inv ' + JSON.stringify(o));
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -91,11 +91,12 @@
       shown = accs;
       for (const id of dropping) if (!accs.some((a) => a.id === id)) dropping.delete(id);
       for (const id of before) if (!accs.some((a) => a.id === id)) send(id, { a: 'watch', on: false });
-      for (const a of accs) if (a.running && !before.has(a.id)) send(a.id, { a: 'watch', on: true });
+      for (const a of accs) if (a.running && !before.has(a.id) && !paused) send(a.id, { a: 'watch', on: true });
       render();
     },
     // a runner that just connected has to be told again that it is watched
-    rewatch(id) { if (shown.some((a) => a.id === id)) send(id, { a: 'watch', on: true }); },
+    pause(v) { if (v === paused) return; paused = v; for (const a of shown) if (a.running) send(a.id, { a: 'watch', on: !v }); },
+    rewatch(id) { if (!paused && shown.some((a) => a.id === id)) send(id, { a: 'watch', on: true }); },
     update(id, snap) { data.set(id, snap); if (shown.some((a) => a.id === id)) render(); },
     drop(id) { data.delete(id); }
   };

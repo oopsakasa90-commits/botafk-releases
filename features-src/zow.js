@@ -23,7 +23,8 @@ async function until(test, ms, alive) {
 function createZowLogin({ log }) {
   return {
     attach(bot, done) {
-      let dead = false;
+      let dead = false, packAt = 0;
+      bot.on('resourcePack', () => { packAt = Date.now(); });
       bot.once('end', () => { dead = true; });
       const alive = () => !dead;
       const compass = () => bot.inventory.items().find((i) => i.name === 'compass');
@@ -35,6 +36,7 @@ function createZowLogin({ log }) {
 
       async function openMenu() {
         for (let n = 0; n < 3 && alive(); n++) {
+          if (!compass()) return null;
           await bot.equip(compass(), 'hand');
           await sleep(500);
           bot.activateItem();
@@ -43,20 +45,37 @@ function createZowLogin({ log }) {
         }
         return null;
       }
-      async function run() {
-        // the compass only shows up once /login is accepted
-        if (!await until(compass, 60000, alive)) return log('Zow: không thấy la bàn sau 60 giây.');
-        await sleep(1000);
+      // one pass through the menus; true once SKYFREE has been clicked
+      async function pick() {
+        if (bot.currentWindow) { bot.closeWindow(bot.currentWindow); await sleep(500); }
         const sky = await openMenu();
-        if (!sky) return log('Zow: không thấy mục "[Chế Độ] → SKYBLOCK".');
+        if (!sky) { log('Zow: không thấy mục "[Chế Độ] → SKYBLOCK".'); return false; }
         await sleep(400);
         await bot.clickWindow(sky.slot, 0, 0);
         // next GUI is either a new window or the same one refilled
         const free = await until(() => inGui(isSkyfree), 8000, alive);
-        if (!free) return log('Zow: không thấy mục SKYFREE.');
+        if (!free) { log('Zow: không thấy mục SKYFREE.'); return false; }
         await sleep(400);
+        packAt = 0;
         await bot.clickWindow(free.slot, 0, 0);
         log('Zow: đã chọn SKYFREE.');
+        return true;
+      }
+      async function run() {
+        // the compass only shows up once /login is accepted
+        if (!await until(compass, 60000, alive)) return log('Zow: không thấy la bàn sau 60 giây.');
+        await sleep(1000);
+        for (let n = 1; n <= 10 && alive(); n++) {
+          let clicked = false;
+          try { clicked = await pick(); } catch (e) { log('Zow lỗi: ' + e.message); }
+          // success = the next server sends its resource pack within 4.5 s, or the compass is gone
+          if (clicked && await until(() => packAt, 4500, alive)) break;
+          if (!alive()) return;
+          if (!compass()) break;
+          log('Zow: chưa vào được server, làm lại (lần ' + (n + 1) + ')');
+          await sleep(1500);
+          if (n === 10) return log('Zow: thử 10 lần không được.');
+        }
         await sleep(8000); // server transfer
         if (alive() && done) done();
       }

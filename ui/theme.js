@@ -78,5 +78,15 @@
     if (glVal) glVal.textContent = `${theme.glass}%`;
   }
 
+  const change = (patch) => { Object.assign(theme, patch); saveTheme(); applyTheme(); };
+  $('#th-accent').addEventListener('input', (e) => change({ accent: e.target.value, rainbow: false }));
+  $('#th-accent2').addEventListener('input', (e) => change({ accent2: e.target.value, rainbow: false }));
+  $('#th-rainbow').addEventListener('change', (e) => change({ rainbow: e.target.checked }));
+  $('#th-glass').addEventListener('input', (e) => change({ glass: Number(e.target.value) }));
+  $('#th-reset').addEventListener('click', () => change(Object.assign({}, DEFAULT_THEME)));
+  document.querySelectorAll('#th-bg button[data-bg]').forEach((btn) => btn.addEventListener('click', () => change({ bg: btn.dataset.bg })));
+  // the rainbow timer is stopped while the window is minimised
+  document.addEventListener('visibilitychange', () => { if (theme.rainbow) { if (document.hidden) { clearInterval(rainbowTimer); rainbowTimer = null; } else applyTheme(); } });
+
   applyTheme();
 })();

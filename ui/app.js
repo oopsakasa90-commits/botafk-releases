@@ -9,7 +9,7 @@
   const load = (key, def) => { try { return JSON.parse(localStorage.getItem(key)) || def; } catch (_) { return def; } };
   const store = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch (_) {} };
 
-  const MAX_LOGS = 600;
+  const MAX_LOGS = 300;
   const statusText = (s) => ({ online: 'Đang chạy', connecting: 'Đang kết nối', reconnecting: 'Đang kết nối', wrongpass: 'Sai mật khẩu', stopped: 'Đã dừng' })[s] || 'Mất kết nối';
   const tone = (s) => (s === 'online' ? 'g' : s === 'connecting' || s === 'reconnecting' ? 'w' : s === 'stopped' ? '' : 'r');
 
@@ -58,9 +58,11 @@
         groups = groups.filter((o) => o !== g); store('sa.groups', groups);
         select(selected === g.id ? (members[0] || {}).id : selected);
       };
-      b.append(check, el('span', 'dot'), text, x);
+      const fold = el('span', 'fold', g.collapsed ? '▸' : '▾'); fold.title = 'Thu gọn / mở rộng';
+      fold.onclick = (e) => { e.stopPropagation(); g.collapsed = !g.collapsed; store('sa.groups', groups); renderTabs(); };
+      b.append(check, el('span', 'dot'), text, fold, x);
       b.onclick = () => select(g.id);
-      box.append(b, ...members.map((a) => tab(a, true)));
+      box.append(b, ...(g.collapsed ? [] : members.map((a) => tab(a, true))));
     }
     const grouped = new Set(groups.flatMap((g) => g.members));
     box.append(...accounts.filter((a) => !grouped.has(a.id)).map((a) => tab(a)));
@@ -106,7 +108,8 @@
   // ---------- functions (one click drives every acc of the selection) ----------
   const DIRS = { east: 'Đông', west: 'Tây', south: 'Nam', north: 'Bắc' };
   const LOOKS = { up: 'Nhìn lên', down: 'Nhìn xuống', level: 'Nhìn ngang' };
-  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5 };
+  const DIG_DEFAULTS = { dir: 'east', look: 'up', home: '/home', leader: '', auto: false, reach: 4.5, mode: 'area', side: false, left: 2, right: 2, layers: 5, white: [] };
+  const MODES = { area: 'Vùng trước mặt', aim: 'Tâm ngắm (bản cũ)' };
   const REACHES = [4.5, 5, 5.5, 6];
   const digStore = load('sa.autodig', {});
   const digCfg = (id) => Object.assign({}, DIG_DEFAULTS, digStore[id]);
@@ -129,23 +132,45 @@
 
   let draft = null;
   const digForm = $('#dig-form');
-  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; digForm.querySelector('[data-k="reach"]').textContent = draft.reach + ' block'; };
+  const paint = () => { digForm.querySelector('[data-k="dir"]').textContent = DIRS[draft.dir]; digForm.querySelector('[data-k="look"]').textContent = LOOKS[draft.look]; digForm.querySelector('[data-k="reach"]').textContent = draft.reach + ' block';
+    digForm.querySelector('[data-k="mode"]').textContent = MODES[draft.mode];
+    digForm.querySelector('.area-only').classList.toggle('hidden', draft.mode !== 'area');
+    digForm.querySelector('.aim-only').classList.toggle('hidden', draft.mode !== 'aim'); };
+  // whitelist: blocks seen around the bots of the selection, plus what is already ticked
+  const seen = new Set();
+  function paintWhite() {
+    const box = $('#white-list'); box.textContent = '';
+    const names = [...new Set([...seen, ...draft.white])].sort();
+    if (!names.length) box.append(el('small', 'muted', 'Chạy acc rồi bấm Quét lại.'));
+    for (const n of names) {
+      const row = el('label', 'check'), c = el('input'); c.type = 'checkbox'; c.checked = draft.white.includes(n);
+      c.onchange = () => { draft.white = c.checked ? draft.white.concat(n) : draft.white.filter((x) => x !== n); paintWhite(); };
+      row.append(c, n); box.append(row);
+    }
+    $('#white-sum').textContent = draft.white.length ? `(${draft.white.length} loại)` : '(trống = đào mọi block)';
+  }
+  const scan = () => targets().forEach((a) => { if (a.running) api.sendCommand(a.id, '!blocks'); });
+  $('#white-scan').onclick = () => { seen.clear(); paintWhite(); scan(); };
+  $('#white-clear').onclick = () => { draft.white = []; paintWhite(); };
   $('#fn-autodig').oncontextmenu = (e) => {
     e.preventDefault();
     if (!targets().length) return;
     draft = digCfg(targets()[0].id);
-    digForm.home.value = draft.home; digForm.leader.value = draft.leader; digForm.auto.checked = draft.auto; paint();
+    digForm.home.value = draft.home; digForm.leader.value = draft.leader; digForm.auto.checked = draft.auto;
+    for (const k of ['layers', 'left', 'right']) digForm.elements[k].value = draft[k];
+    digForm.side.checked = draft.side; paint(); seen.clear(); paintWhite(); scan();
     $('#dig-modal').classList.remove('hidden');
   };
   digForm.addEventListener('click', (e) => {
     const k = e.target.dataset.k;
-    if (k) { const keys = k === 'reach' ? REACHES : Object.keys(k === 'dir' ? DIRS : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
+    if (k) { const keys = k === 'reach' ? REACHES : Object.keys(k === 'dir' ? DIRS : k === 'mode' ? MODES : LOOKS); draft[k] = keys[(keys.indexOf(draft[k]) + 1) % keys.length]; paint(); }
   });
   digForm.onsubmit = (e) => {
     e.preventDefault();
     let home = digForm.home.value.trim() || '/home';
     if (home[0] !== '/') home = '/' + home;
-    Object.assign(draft, { home, leader: digForm.leader.value.trim(), auto: digForm.auto.checked });
+    Object.assign(draft, { home, leader: digForm.leader.value.trim(), auto: digForm.auto.checked, side: digForm.side.checked });
+    for (const [k, lo, hi] of [['layers', 1, 5], ['left', 0, 5], ['right', 0, 5]]) draft[k] = Math.min(hi, Math.max(lo, parseInt(digForm.elements[k].value, 10) || 0));
     for (const a of targets()) {
       digStore[a.id] = Object.assign({}, draft); store('sa.autodig', digStore);
       if (a.running) { pushSend(a.id); if (digOn.get(a.id)) pushDig(a.id, true); }
@@ -157,19 +182,27 @@
   function addLog(id, text, cls) {
     if (!logs.has(id)) logs.set(id, []);
     const list = logs.get(id);
-    list.push({ n: ++seq, t: new Date().toLocaleTimeString('vi-VN'), text, cls: cls || '' });
+    list.push({ n: ++seq, at: Date.now(), t: new Date().toLocaleTimeString('vi-VN'), text, cls: cls || '' });
     if (list.length > MAX_LOGS) list.splice(0, list.length - MAX_LOGS);
     if (targets().some((a) => a.id === id)) scheduleLogs();
   }
   let logFrame = 0;
-  const scheduleLogs = () => { if (!logFrame) logFrame = requestAnimationFrame(() => { logFrame = 0; renderLogs(); }); };
+  const scheduleLogs = () => { if (!logFrame && !document.hidden) logFrame = requestAnimationFrame(() => { logFrame = 0; renderLogs(); }); };
   function renderLogs() {
     const box = $('#logs'), list = targets().filter((a) => !muted.has(a.id)), tagged = !!group();
     const rows = list.flatMap((a) => (logs.get(a.id) || []).map((r) => ({ r, a }))).sort((x, y) => x.r.n - y.r.n).slice(-MAX_LOGS);
     box.textContent = '';
+    // group console = one chat: the same line from several accs within 5 s is shown once
+    const shared = new Map(), lines = [];
     for (const { r, a } of rows) {
+      const first = tagged && shared.get(r.text);
+      if (first && r.at - first.at < 5000 && !first.ids.has(a.id)) { first.ids.add(a.id); continue; }
+      const line = { r, a, at: r.at, ids: new Set([a.id]) };
+      shared.set(r.text, line); lines.push(line);
+    }
+    for (const { r, a, ids } of lines) {
       const row = el('div', r.cls);
-      row.append(el('span', 't', `[${r.t}] ` + (tagged ? `${a.label}: ` : '')), r.text);
+      row.append(el('span', 't', `[${r.t}] ` + (tagged && ids.size === 1 ? `${a.label}: ` : '')), r.text);
       box.append(row);
     }
     box.scrollTop = box.scrollHeight;
@@ -256,7 +289,7 @@
     ticked.clear(); renderTabs();
     const errors = (await Promise.all(list.map(async (a) => {
       let r = null;
-      if (m === 'run') r = a.running ? null : await api.startAccount(a.id);
+      if (m === 'run') r = a.running ? null : await api.startAccount(a.id, (groups.find((g) => g.members.includes(a.id)) || {}).id);
       else if (m === 'stop') r = a.running ? await api.stopAccount(a.id) : null;
       else for (let i = 0; i < codes.length; i++) { // 1 s apart to avoid spam kicks
         if (i) await sleep(1000);
@@ -297,9 +330,11 @@
   let journal = [];
   function renderJournal() {
     const box = $('#journal-list'); box.textContent = '';
+    const open = $('#journal').open;
     const count = { kick: 0, disconnect: 0 };
     for (const e of journal) {
       count[e.kind]++;
+      if (!open) continue;
       const row = el('div', e.kind === 'kick' ? 'err' : '');
       row.append(el('span', 't', '[' + new Date(e.t).toLocaleString('vi-VN') + '] '), `${e.label} · ${e.kind === 'kick' ? 'Kick' : 'Mất kết nối'}${e.reason ? ': ' + e.reason : ''}`);
       box.append(row);
@@ -308,6 +343,7 @@
     $('#journal-sum').textContent = last ? `${count.kick} kick · ${count.disconnect} mất kết nối · gần nhất: ${last.label} ${new Date(last.t).toLocaleTimeString('vi-VN')}` : 'Chưa có sự cố.';
     box.scrollTop = box.scrollHeight;
   }
+  $('#journal').addEventListener('toggle', renderJournal);
   $('#journal-clear').onclick = async (e) => {
     e.preventDefault();
     if (!confirm('Xóa toàn bộ nhật ký?')) return;
@@ -330,6 +366,7 @@
   api.onEvent((e) => {
     if (e.type === 'log' && e.id) addLog(e.id, e.text, /lỗi|sai mật khẩu|bị kick|!!!/i.test(e.text) ? 'err' : /đã vào server|đã xuất hiện/i.test(e.text) ? 'ok' : '');
     else if (e.type === 'fx' && e.kind === 'autodig') { digOn.set(e.id, e.on); renderFns(); }
+    else if (e.type === 'fx' && e.kind === 'blocks') { if (draft && targets().some((a) => a.id === e.id)) { e.list.forEach((n) => seen.add(n)); paintWhite(); } }
     else if (e.type === 'fx' && e.kind === 'inv') window.Inventory.update(e.id, e.data);
     else if (e.type === 'fx' && e.kind === 'ready') { window.Inventory.rewatch(e.id); if (digCfg(e.id).auto) pushSend(e.id); }
     else if (e.type === 'journal') { journal.push(e.entry); if (journal.length > 500) journal.shift(); renderJournal(); }
@@ -342,6 +379,12 @@
       if (changed) renderAll(); else renderFns();
     }
   });
+
+  // nothing is drawn while minimised; the inventory is only reported while its card is on screen
+  let invSeen = true;
+  const invPause = () => window.Inventory.pause(document.hidden || !invSeen);
+  new IntersectionObserver((es) => { invSeen = es[es.length - 1].isIntersecting; invPause(); }).observe($('.inv-card'));
+  document.addEventListener('visibilitychange', () => { invPause(); if (!document.hidden) renderLogs(); });
 
   api.listJournal().then((l) => { journal = l; renderJournal(); });
   refresh();

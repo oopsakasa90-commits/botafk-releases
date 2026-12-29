@@ -18,7 +18,16 @@ function versionOk(v) {
 
 let win = null;
 const accounts = new Map();
-const runners = new Map();
+const runners = new Map(); // acc id -> {host, status, features, replay}
+const hosts = new Map();   // group id (or acc id) -> {child, ids}
+const crashes = new Map(); // acc id -> recent runner crash times
+
+// hardware acceleration costs a whole GPU process; only the see-through window (Liquid) needs it
+const fxFile = () => path.join(app.getPath('userData'), 'fx.json');
+let liquidAtStart = false;
+try { liquidAtStart = !!JSON.parse(fs.readFileSync(fxFile(), 'utf8')).liquid; } catch (_) {}
+if (!liquidAtStart) { app.disableHardwareAcceleration(); app.commandLine.appendSwitch('in-process-gpu'); }
+app.commandLine.appendSwitch('js-flags', '--optimize-for-size --max-semi-space-size=1');
 
 const storePath = () => path.join(app.getPath('userData'), 'accounts.dat');
 
@@ -134,7 +143,7 @@ ipcMain.handle('acc:delete', (_evt, id) => {
   return { ok: true };
 });
 
-ipcMain.handle('acc:start', (_evt, id) => startAccount(id));
+ipcMain.handle('acc:start', (_evt, id, group) => startAccount(id, group));
 
 ipcMain.handle('acc:checkProxy', (_evt, data) => checkProxy({
   proxy: String((data && data.proxy) || ''),
@@ -150,71 +159,81 @@ ipcMain.handle('acc:stop', (_evt, id) => {
 ipcMain.handle('acc:cmd', (_evt, id, line) => {
   const r = runners.get(id);
   if (!r) return { ok: false, msg: 'Acc này chưa chạy.' };
-  r.child.send({ type: 'cmd', line: String(line || '') });
+  const text = String(line || ''), fn = /^!(autodig|autoeat|autosend)\b/.exec(text);
+  if (fn) r.replay[fn[1]] = text; // sent again if the runner process has to be restarted
+  r.host.child.send({ type: 'cmd', id, line: text });
   return { ok: true };
 });
 
-async function startAccount(id) {
+const stoppedEvent = (id) => sendUi('event', { type: 'status', id, status: 'stopped', features: {} });
+
+function getHost(key) {
+  let host = hosts.get(key);
+  if (host && host.child.connected) return host;
+  const child = fork(path.join(__dirname, 'features-src', 'runner.js'), [], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    execPath: process.execPath,
+    execArgv: ['--optimize-for-size', '--max-semi-space-size=1'],
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+  });
+  host = { key, child, ids: new Set() };
+  hosts.set(key, host);
+  child.on('error', () => {});
+  child.on('message', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const id = msg.id, runner = runners.get(id), acc = accounts.get(id);
+    if (!runner || runner.host !== host || !acc) return;
+    if (msg.type === 'log') sendUi('event', { type: 'log', id, text: msg.text });
+    else if (msg.type === 'journal') addJournal(acc, msg);
+    else if (msg.type === 'fx') sendUi('event', msg);
+    else if (msg.type === 'status') {
+      if (msg.value === 'stopped') return stopAccount(id); // !thoat
+      runner.status = msg.value;
+      runner.features = { autoeat: !!msg.autoeat };
+      sendUi('event', { type: 'status', id, status: runner.status, features: runner.features });
+      pushAccounts();
+    }
+  });
+  child.on('exit', () => {
+    if (hosts.get(key) === host) hosts.delete(key);
+    // accounts still here means the process crashed: restart them
+    for (const id of host.ids) {
+      const runner = runners.get(id);
+      if (!runner || runner.host !== host) continue;
+      runners.delete(id);
+      stoppedEvent(id);
+      const times = (crashes.get(id) || []).filter((t) => Date.now() - t < 600000).concat(Date.now());
+      crashes.set(id, times);
+      if (times.length > 3 || app.isQuitting) continue;
+      sendUi('event', { type: 'log', id, text: 'Lỗi: tiến trình acc bị dừng đột ngột -> chạy lại sau 5 giây' });
+      setTimeout(async () => {
+        const res = await startAccount(id, key);
+        const r = runners.get(id);
+        if (res.ok && r) for (const line of Object.values(runner.replay)) { r.replay[line.split(' ')[0].slice(1)] = line; r.host.child.send({ type: 'cmd', id, line }); }
+      }, 5000);
+    }
+    pushAccounts();
+  });
+  return host;
+}
+
+async function startAccount(id, group) {
   const acc = accounts.get(id);
   if (!acc) return { ok: false, msg: 'Không tìm thấy acc.' };
   if (runners.has(id)) return { ok: false, msg: 'Acc này đang chạy.' };
 
   if (acc.proxy) {
-    const res = await checkProxy({
-      proxy: acc.proxy,
-      host: acc.host,
-      port: acc.port
-    });
-    if (!res.ok) {
-      return { ok: false, msg: 'Proxy không vào được server: ' + res.msg };
-    }
+    const res = await checkProxy({ proxy: acc.proxy, host: acc.host, port: acc.port });
+    if (!res.ok) return { ok: false, msg: 'Proxy không vào được server: ' + res.msg };
     if (runners.has(id)) return { ok: false, msg: 'Acc này đang chạy.' };
   }
 
-  const child = fork(path.join(__dirname, 'features-src', 'runner.js'), [], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    execPath: process.execPath,
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc']
-  });
-
-  const runner = { child, status: 'connecting', features: {} };
-  runners.set(id, runner);
-
-  child.on('message', (msg) => {
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'log') {
-      sendUi('event', { type: 'log', id, text: msg.text });
-    }
-    if (msg.type === 'journal' && runners.get(id) === runner) addJournal(acc, msg);
-    if (msg.type === 'fx') {
-      sendUi('event', Object.assign({}, msg, { id }));
-    }
-    if (msg.type === 'status') {
-      runner.status = msg.value === 'stopped' ? 'stopped' : msg.value;
-      runner.features = { autoeat: !!msg.autoeat };
-      sendUi('event', {
-        type: 'status',
-        id,
-        status: runner.status,
-        features: runner.features
-      });
-      pushAccounts();
-    }
-  });
-
-  child.on('exit', () => {
-    if (runners.get(id) === runner) runners.delete(id);
-    sendUi('event', {
-      type: 'status',
-      id,
-      status: 'stopped',
-      features: {}
-    });
-    pushAccounts();
-  });
-
-  child.send({
+  const host = getHost(String(group || id));
+  host.ids.add(id);
+  runners.set(id, { host, status: 'connecting', features: {}, replay: {} });
+  host.child.send({
     type: 'start',
+    id,
     cfg: {
       host: acc.host,
       port: acc.port,
@@ -225,7 +244,6 @@ async function startAccount(id) {
       proxy: acc.proxy || null
     }
   });
-
   pushAccounts();
   return { ok: true };
 }
@@ -233,15 +251,28 @@ async function startAccount(id) {
 function stopAccount(id) {
   const runner = runners.get(id);
   if (!runner) return;
-  try {
-    runner.child.send({ type: 'stop' });
-  } catch (_) {}
-  setTimeout(() => {
-    try { runner.child.kill(); } catch (_) {}
-  }, 1500);
   runners.delete(id);
+  const host = runner.host;
+  host.ids.delete(id);
+  try { host.child.send({ type: 'stop', id }); } catch (_) {}
+  if (!host.ids.size) {
+    if (hosts.get(host.key) === host) hosts.delete(host.key);
+    setTimeout(() => { try { host.child.kill(); } catch (_) {} }, 1500);
+  }
+  stoppedEvent(id);
   pushAccounts();
 }
+
+ipcMain.handle('fx:liquid', (_evt, on) => {
+  on = !!on;
+  try { fs.mkdirSync(path.dirname(fxFile()), { recursive: true }); fs.writeFileSync(fxFile(), JSON.stringify({ liquid: on })); } catch (_) {}
+  const supported = process.platform === 'win32' && Number(require('os').release().split('.')[2]) >= 22621 && !!(win && win.setBackgroundMaterial);
+  if (!supported) return { on, lite: true };
+  if (on && !liquidAtStart) return { on, lite: true, msg: 'Khởi động lại app để cửa sổ trong suốt hẳn.' };
+  win.setBackgroundMaterial(on ? 'acrylic' : 'none');
+  win.setBackgroundColor(on ? '#00000000' : '#0f1420');
+  return { on, lite: false };
+});
 
 function createWindow() {
   win = new BrowserWindow({
@@ -254,7 +285,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      spellcheck: false
     }
   });
   win.removeMenu();
@@ -268,13 +300,12 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  app.isQuitting = true;
   for (const id of [...runners.keys()]) stopAccount(id);
   setTimeout(() => app.quit(), 800);
 });
 
 app.on('before-quit', () => {
-  for (const id of [...runners.keys()]) {
-    try { runners.get(id).child.kill(); } catch (_) {}
-  }
+  app.isQuitting = true;
+  for (const h of hosts.values()) { try { h.child.kill(); } catch (_) {} }
 });
-

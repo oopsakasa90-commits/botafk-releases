@@ -908,3 +908,12 @@ html:not(#x) .modal { background: rgba(0,0,0,.18) !important; -webkit-backdrop-f
 .journal summary .muted{flex:1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .journal .logs{max-height:180px;margin:8px 0 0;min-height:0;font-size:12px}
 .inv-tools{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.v3-acc .fold{margin-left:auto;padding:0 4px;color:var(--muted)}.v3-acc .fold+.x{margin-left:4px}
+#dig-modal .modal-card{max-height:92vh;overflow:auto}
+.white-list{display:grid;grid-template-columns:1fr 1fr;gap:4px;max-height:160px;overflow:auto;margin:6px 0;font-size:12px}
+/* off-screen rows and blocks are not laid out or painted */
+#logs>div,#journal-list>div{content-visibility:auto;contain-intrinsic-size:auto 18px}
+.inv-acc{content-visibility:auto;contain-intrinsic-size:auto 300px}
+.white-list label.check{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;gap:6px;margin:0!important;padding:3px 6px!important}
+.white-list input[type=checkbox]{appearance:auto!important;-webkit-appearance:checkbox!important;width:14px!important;height:14px!important;min-height:0!important;margin:0}
+.white-list input[type=checkbox]::before,.white-list input[type=checkbox]::after{display:none!important}
